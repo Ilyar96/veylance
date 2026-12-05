@@ -1,0 +1,37 @@
+{
+  "name": "@veylance/db",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "build": "tsc -p tsconfig.build.json",
+    "lint": "eslint --flag v10_config_lookup_from_file .",
+    "typecheck": "tsc --noEmit",
+    "clean": "rimraf dist src/generated"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@veylance/config": "workspace:*",
+    "dotenv": "^18.0.10",
+    "eslint": "^9.39.5",
+    "prisma": "7.10.1",
+    "rimraf": "^6.1.2",
+    "typescript": "~6.0.0"
+  }
+}

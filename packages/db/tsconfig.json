@@ -1,0 +1,9 @@
+{
+  "extends": "@veylance/config/tsconfig/library.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "dist",
+    "types": ["node"]
+  },
+  "include": ["src", "prisma.config.ts", "eslint.config.mjs"]
+}

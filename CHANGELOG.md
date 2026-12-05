@@ -4,5 +4,8 @@
 
 ## Без версии
 
+- Добавлен пакет `@veylance/db` с Prisma 7, схемами PostgreSQL `auth`, `projects`, `monitoring`, `incidents`, `notifications` и командами `db:generate`, `db:migrate`, `db:deploy`.
+- Добавлен пакет `@veylance/contracts` с zod-схемами идентификатора, даты, единого формата ошибки, курсорной пагинации и реестром имён очередей и событий.
+- Пакеты переведены на ESM со сборкой `tsc` в `dist`; тестовый раннер — Vitest.
 - Добавлена локальная инфраструктура PostgreSQL с TimescaleDB, Redis и Mailpit через Docker Compose.
 - Настроены монорепозиторий, общие конфигурации, git-хуки и документация архитектурных решений.

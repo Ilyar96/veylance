@@ -2,7 +2,7 @@
 
 ## Текущее устройство
 
-Монорепозиторий использует pnpm workspaces и Turborepo. Пакет `packages/config` содержит общие конфигурации TypeScript, ESLint и Prettier. Compose-профиль `infra` запускает PostgreSQL с TimescaleDB, Redis и Mailpit; PostgreSQL хранит данные в именованном томе. Приложения пока не реализованы.
+Монорепозиторий использует pnpm workspaces и Turborepo. Пакет `packages/config` содержит общие конфигурации TypeScript, ESLint и Prettier. Пакет `packages/db` предоставляет Prisma-клиент с отдельными схемами PostgreSQL для модулей, `packages/contracts` — zod-схемы базовых типов, формата ошибки, пагинации и реестр имён очередей и событий. Все пакеты — ESM и собираются в `dist`. Compose-профиль `infra` запускает PostgreSQL с TimescaleDB, Redis и Mailpit; PostgreSQL хранит данные в именованном томе. Приложения пока не реализованы.
 
 ## Архитектурные решения
 

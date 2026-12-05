@@ -7,3 +7,4 @@ playwright-report
 test-results
 temp
 pnpm-lock.yaml
+packages/db/src/generated

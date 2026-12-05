@@ -1,0 +1,33 @@
+{
+  "name": "@veylance/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "lint": "eslint --flag v10_config_lookup_from_file .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "clean": "rimraf dist"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@veylance/config": "workspace:*",
+    "eslint": "^9.39.5",
+    "rimraf": "^6.1.2",
+    "typescript": "~6.0.0",
+    "vitest": "^5.1.2"
+  }
+}

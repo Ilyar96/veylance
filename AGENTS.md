@@ -9,26 +9,35 @@
 - `pnpm lint`, `pnpm typecheck`, `pnpm test` — проверки через Turborepo.
 - `pnpm format` — форматирование, `pnpm format:check` — проверка форматирования.
 - `pnpm infra:up`, `pnpm infra:down`, `pnpm infra:logs` — запуск с ожиданием готовности, остановка и просмотр логов инфраструктуры.
+- `pnpm db:generate`, `pnpm db:migrate`, `pnpm db:deploy` — генерация Prisma-клиента, создание и применение миграций в разработке, применение миграций без диалогов.
 
-На Windows при ограничениях политики PowerShell используйте `pnpm.cmd` вместо `pnpm`. Пока тестовых задач нет.
+На Windows при ограничениях политики PowerShell используйте `pnpm.cmd` вместо `pnpm`. Тесты есть только в `packages/contracts`.
 
 ## Структура
 
-Если доступен локальный план `temp/docs/PLAN.md`, подробная целевая структура описана в разделе 3. Каталог `temp/` игнорируется Git и может отсутствовать в другой копии репозитория. Из пакетов существует `packages/config`, приложения пока не созданы; инфраструктура находится в `infra/compose`:
+Если доступен локальный план `temp/docs/PLAN.md`, подробная целевая структура описана в разделе 3. Каталог `temp/` игнорируется Git и может отсутствовать в другой копии репозитория. Существуют пакеты `packages/config`, `packages/db` и `packages/contracts`, приложения пока не созданы; инфраструктура находится в `infra/compose`:
 
 - `apps/api`, `apps/worker`, `apps/web`, `apps/mock-target` — приложения и тестовая цель.
 - `packages/contracts`, `packages/db`, `packages/observability`, `packages/config` — контракты, база, наблюдаемость и общие конфигурации.
 - `infra/compose`, `infra/prometheus`, `infra/grafana` — инфраструктура.
 - `docs/`, `.github/`, `.vscode/mcp.json` — документация, инструкции и MCP-серверы.
 
+## Формат пакетов
+
+- Все пакеты и приложения — ESM: `"type": "module"` в `package.json`, относительные импорты с расширением `.js`.
+- Библиотеки собираются `tsc` в `dist` вместе с `.d.ts` по `tsconfig.build.json`; `exports` указывает на `dist`. Тесты и конфиги исключены из сборки, но входят в `tsconfig.json` для typecheck и ESLint.
+- Общий tsconfig для библиотек — `@veylance/config/tsconfig/library.json` (`module` и `moduleResolution` `NodeNext`).
+- Тестовый раннер — Vitest, скрипт `test` в пакете запускает `vitest run`; подробности в [docs/TESTING.md](docs/TESTING.md).
+- Prisma-клиент генерируется в `packages/db/src/generated` (игнорируется Git) задачей Turborepo `db:generate`, от которой зависят `build`, `lint` и `typecheck`. Prisma читает `DATABASE_URL` из корневого `.env` через `prisma.config.ts`.
+
 ## Границы модулей
 
 1. Модули общаются только через контракты `packages/contracts`: имена очередей, payload событий и DTO. Прямой импорт чужого сервиса или репозитория запрещён; обеспечивайте это через `no-restricted-imports`.
-2. У каждого модуля своя схема PostgreSQL: `auth`, `projects`, `monitoring`, `incidents`, `notifications`. Между схемами нет внешних ключей и JOIN; передаются только идентификаторы.
+2. У каждого модуля своя схема PostgreSQL: `auth`, `projects`, `monitoring`, `incidents`, `notifications`. Между схемами нет внешних ключей и JOIN; передаются только идентификаторы. Соглашения Prisma описаны в [docs/DATA-MODEL.md](docs/DATA-MODEL.md).
 3. JWT подписывается асимметрично через ES256, публичный ключ доступен через JWKS; сервисы проверяют токен локально без обращения к Auth.
 4. Сквозной `correlationId` передаётся от HTTP-запроса в данные задачи и логи.
 
-Это архитектурные требования плана, а не утверждение, что соответствующие компоненты уже реализованы.
+Это архитектурные требования плана: схемы и базовые контракты созданы, приложения и их модули ещё нет.
 
 ## Документация и решения
 
@@ -40,4 +49,4 @@
 
 ## Проверки готовности
 
-Проходят `pnpm lint`, `pnpm typecheck`, `pnpm test`; `pnpm infra:up` поднимает инфраструктуру с нуля; обновлены связанные документы, локальные журнал и чекбоксы плана при их наличии и `CHANGELOG.md`. Если критерий неприменим, явно зафиксируйте это и причину в журнале при его наличии.
+Проходят `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm test`; `pnpm infra:up` поднимает инфраструктуру с нуля, `pnpm db:migrate` применяет миграции на чистой базе; обновлены связанные документы, локальные журнал и чекбоксы плана при их наличии и `CHANGELOG.md`. Если критерий неприменим, явно зафиксируйте это и причину в журнале при его наличии.

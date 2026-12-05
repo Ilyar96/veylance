@@ -1,0 +1,17 @@
+// Соглашения: у каждой модели `@@schema`, таблицы и колонки в snake_case через `@@map`/`@map`,
+// идентификаторы UUID (`@db.Uuid`), время в `timestamptz` (`@db.Timestamptz`).
+// Между схемами нет внешних ключей: передаются только идентификаторы.
+
+generator client {
+  provider               = "prisma-client"
+  output                 = "../src/generated/prisma"
+  runtime                = "nodejs"
+  moduleFormat           = "esm"
+  generatedFileExtension = "ts"
+  importFileExtension    = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+  schemas  = ["auth", "projects", "monitoring", "incidents", "notifications"]
+}
