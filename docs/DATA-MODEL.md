@@ -12,7 +12,32 @@
 | `incidents`     | Модуль инцидентов             |
 | `notifications` | Модуль уведомлений            |
 
-Схемы созданы миграцией `20261205120000_init_module_schemas` через `CREATE SCHEMA IF NOT EXISTS`: Prisma не создаёт схемы, в которых нет моделей. Таблиц пока нет; они появятся вместе с модулями.
+Схемы созданы миграцией `20261205120000_init_module_schemas` через `CREATE SCHEMA IF NOT EXISTS`: Prisma не создаёт схемы, в которых нет моделей. Таблицы `auth` описаны миграцией `20261205170000_auth_users`; в остальных схемах моделей пока нет.
+
+## Auth
+
+```mermaid
+erDiagram
+  users ||--o{ refresh_tokens : "user_id"
+  users {
+    uuid id PK
+    text email UK
+    text password_hash
+    timestamptz created_at
+    timestamptz updated_at
+  }
+  refresh_tokens {
+    uuid id PK
+    uuid user_id FK
+    text token_hash UK
+    uuid family_id
+    timestamptz expires_at
+    timestamptz revoked_at
+    timestamptz created_at
+  }
+```
+
+Email уникален и ограничение БД требует нижний регистр. Токены индексируются по пользователю и семейству; удаление пользователя каскадно удаляет его токены. Таблицы пока не используются API.
 
 ## Соглашения для моделей
 
