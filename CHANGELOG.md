@@ -4,6 +4,7 @@
 
 ## Без версии
 
+- Добавлены NestJS API и worker с проверкой окружения, служебными эндпоинтами и общим пакетом наблюдаемости.
 - Принято решение использовать Feature-Sliced Design для будущего веб-приложения.
 - Добавлен пакет `@veylance/db` с Prisma 7, схемами PostgreSQL `auth`, `projects`, `monitoring`, `incidents`, `notifications` и командами `db:generate`, `db:migrate`, `db:deploy`.
 - Добавлен пакет `@veylance/contracts` с zod-схемами идентификатора, даты, единого формата ошибки, курсорной пагинации и реестром имён очередей и событий.

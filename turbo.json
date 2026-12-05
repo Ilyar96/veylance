@@ -6,13 +6,14 @@
       "outputs": ["dist/**", ".next/**"]
     },
     "lint": {
-      "dependsOn": ["db:generate"]
+      "dependsOn": ["^build", "db:generate"]
     },
     "typecheck": {
-      "dependsOn": ["db:generate"]
+      "dependsOn": ["^build", "db:generate"]
     },
-    "test": {},
+    "test": { "dependsOn": ["^build"] },
     "dev": {
+      "dependsOn": ["^build"],
       "cache": false,
       "persistent": true
     },

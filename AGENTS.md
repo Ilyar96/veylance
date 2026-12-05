@@ -11,11 +11,11 @@
 - `pnpm infra:up`, `pnpm infra:down`, `pnpm infra:logs` — запуск с ожиданием готовности, остановка и просмотр логов инфраструктуры.
 - `pnpm db:generate`, `pnpm db:migrate`, `pnpm db:deploy` — генерация Prisma-клиента, создание и применение миграций в разработке, применение миграций без диалогов.
 
-На Windows при ограничениях политики PowerShell используйте `pnpm.cmd` вместо `pnpm`. Тесты есть только в `packages/contracts`.
+На Windows при ограничениях политики PowerShell используйте `pnpm.cmd` вместо `pnpm`. Unit-тесты есть в `packages/contracts`, `packages/observability`, `apps/api` и `apps/worker`.
 
 ## Структура
 
-Если доступен локальный план `temp/docs/PLAN.md`, подробная целевая структура описана в разделе 3. Каталог `temp/` игнорируется Git и может отсутствовать в другой копии репозитория. Существуют пакеты `packages/config`, `packages/db` и `packages/contracts`, приложения пока не созданы; инфраструктура находится в `infra/compose`:
+Если доступен локальный план `temp/docs/PLAN.md`, подробная целевая структура описана в разделе 3. Каталог `temp/` игнорируется Git и может отсутствовать в другой копии репозитория. Существуют пакеты `packages/config`, `packages/db`, `packages/contracts`, `packages/observability` и приложения `apps/api`, `apps/worker`; инфраструктура находится в `infra/compose`:
 
 - `apps/api`, `apps/worker`, `apps/web`, `apps/mock-target` — приложения и тестовая цель.
 - `packages/contracts`, `packages/db`, `packages/observability`, `packages/config` — контракты, база, наблюдаемость и общие конфигурации.
@@ -29,6 +29,7 @@
 - Общий tsconfig для библиотек — `@veylance/config/tsconfig/library.json` (`module` и `moduleResolution` `NodeNext`).
 - Тестовый раннер — Vitest, скрипт `test` в пакете запускает `vitest run`; подробности в [docs/TESTING.md](docs/TESTING.md).
 - Prisma-клиент генерируется в `packages/db/src/generated` (игнорируется Git) задачей Turborepo `db:generate`, от которой зависят `build`, `lint` и `typecheck`. Prisma читает `DATABASE_URL` из корневого `.env` через `prisma.config.ts`.
+- Приложения читают `process.env` только в `src/config/env.ts`; общие служебные средства находятся в `@veylance/observability`. Задачи `dev`, `lint`, `typecheck` и `test` предварительно собирают зависимости workspace.
 
 ## Frontend
 
@@ -41,7 +42,7 @@
 3. JWT подписывается асимметрично через ES256, публичный ключ доступен через JWKS; сервисы проверяют токен локально без обращения к Auth.
 4. Сквозной `correlationId` передаётся от HTTP-запроса в данные задачи и логи.
 
-Это архитектурные требования плана: схемы и базовые контракты созданы, приложения и их модули ещё нет.
+Это архитектурные требования: схемы, базовые контракты и каркасы приложений созданы; бизнес-модули ещё не реализованы.
 
 ## Документация и решения
 

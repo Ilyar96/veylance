@@ -1,0 +1,11 @@
+{
+  "extends": "@veylance/config/tsconfig/nest.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "rootDir": ".",
+    "outDir": "dist",
+    "types": ["node"]
+  },
+  "include": ["src", "vitest.config.ts", "eslint.config.mjs"]
+}
