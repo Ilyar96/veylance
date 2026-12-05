@@ -30,6 +30,10 @@
 - Тестовый раннер — Vitest, скрипт `test` в пакете запускает `vitest run`; подробности в [docs/TESTING.md](docs/TESTING.md).
 - Prisma-клиент генерируется в `packages/db/src/generated` (игнорируется Git) задачей Turborepo `db:generate`, от которой зависят `build`, `lint` и `typecheck`. Prisma читает `DATABASE_URL` из корневого `.env` через `prisma.config.ts`.
 
+## Frontend
+
+Для будущего `apps/web` принято использовать Feature-Sliced Design вместе с Next.js App Router; приложение пока не создано. Правила слоёв и маршрутов — в [инструкции frontend](.github/instructions/frontend.instructions.md) и [ADR 0006](docs/adr/0006-frontend-fsd.md).
+
 ## Границы модулей
 
 1. Модули общаются только через контракты `packages/contracts`: имена очередей, payload событий и DTO. Прямой импорт чужого сервиса или репозитория запрещён; обеспечивайте это через `no-restricted-imports`.
