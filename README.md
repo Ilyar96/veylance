@@ -6,7 +6,7 @@ Veylance — проект платформы мониторинга сайтов
 
 Из корня репозитория доступны `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm test` и `pnpm format:check`; на Windows при ограничениях PowerShell используйте `pnpm.cmd`.
 
-Для запуска скопируйте `.env.example` в `.env`, выполните `pnpm infra:up`, затем `pnpm db:migrate` и `pnpm dev`. API доступен на порту 3000, worker — на 3001. Подробнее о настройке, остановке и сбросе данных — в [руководстве по эксплуатации](docs/RUNBOOK.md).
+Для запуска скопируйте `.env.example` в `.env` и выполните `pnpm stack:up`. Миграции применяются автоматически; API доступен на порту 3000, worker — на 3001. Остановка — `pnpm stack:down`. Для запуска приложений на хосте используйте `pnpm infra:up`, `pnpm db:migrate` и `pnpm dev`. Подробнее о настройке и сбросе данных — в [руководстве по эксплуатации](docs/RUNBOOK.md).
 
 ## Документация
 

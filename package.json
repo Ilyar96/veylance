@@ -17,6 +17,8 @@
     "infra:up": "docker compose --project-directory . -f infra/compose/docker-compose.yml --profile infra up -d --wait --wait-timeout 180",
     "infra:down": "docker compose --project-directory . -f infra/compose/docker-compose.yml --profile infra down",
     "infra:logs": "docker compose --project-directory . -f infra/compose/docker-compose.yml --profile infra logs -f",
+    "stack:up": "docker compose --project-directory . -f infra/compose/docker-compose.yml --profile infra --profile apps up -d --build --wait --wait-timeout 180",
+    "stack:down": "docker compose --project-directory . -f infra/compose/docker-compose.yml --profile infra --profile apps down",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "prepare": "husky"

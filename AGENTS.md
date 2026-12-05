@@ -9,6 +9,7 @@
 - `pnpm lint`, `pnpm typecheck`, `pnpm test` — проверки через Turborepo.
 - `pnpm format` — форматирование, `pnpm format:check` — проверка форматирования.
 - `pnpm infra:up`, `pnpm infra:down`, `pnpm infra:logs` — запуск с ожиданием готовности, остановка и просмотр логов инфраструктуры.
+- `pnpm stack:up`, `pnpm stack:down` — сборка и запуск полного Compose-стека с миграциями, остановка без удаления данных.
 - `pnpm db:generate`, `pnpm db:migrate`, `pnpm db:deploy` — генерация Prisma-клиента, создание и применение миграций в разработке, применение миграций без диалогов.
 
 На Windows при ограничениях политики PowerShell используйте `pnpm.cmd` вместо `pnpm`. Unit-тесты есть в `packages/contracts`, `packages/observability`, `apps/api` и `apps/worker`.

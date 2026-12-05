@@ -4,6 +4,7 @@
 
 ## Без версии
 
+- Добавлены образы API и worker, Compose-профиль приложений с автоматическим применением миграций и команды запуска полного стека.
 - Добавлены NestJS API и worker с проверкой окружения, служебными эндпоинтами и общим пакетом наблюдаемости.
 - Принято решение использовать Feature-Sliced Design для будущего веб-приложения.
 - Добавлен пакет `@veylance/db` с Prisma 7, схемами PostgreSQL `auth`, `projects`, `monitoring`, `incidents`, `notifications` и командами `db:generate`, `db:migrate`, `db:deploy`.
