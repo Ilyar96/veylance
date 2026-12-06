@@ -1,29 +1,85 @@
 import { config } from 'dotenv';
+import { isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
-const schema = z.object({
-  DATABASE_URL: z
-    .url()
-    .refine(
-      (value) =>
-        URL.canParse(value) &&
-        ['postgres:', 'postgresql:'].includes(new URL(value).protocol),
-      'Must be a PostgreSQL URL',
-    ),
-  REDIS_URL: z
-    .url()
-    .refine(
-      (value) =>
-        URL.canParse(value) &&
-        ['redis:', 'rediss:'].includes(new URL(value).protocol),
-      'Must be a Redis URL',
-    ),
-  WORKER_PORT: z.coerce.number().int().min(1).max(65535).default(3001),
-  LOG_LEVEL: z
-    .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
-    .default('info'),
-});
+const schema = z
+  .object({
+    DATABASE_URL: z
+      .url()
+      .refine(
+        (value) =>
+          URL.canParse(value) &&
+          ['postgres:', 'postgresql:'].includes(new URL(value).protocol),
+        'Must be a PostgreSQL URL',
+      ),
+    REDIS_URL: z
+      .url()
+      .refine(
+        (value) =>
+          URL.canParse(value) &&
+          ['redis:', 'rediss:'].includes(new URL(value).protocol),
+        'Must be a Redis URL',
+      ),
+    WORKER_PORT: z.coerce.number().int().min(1).max(65535).default(3001),
+    LOG_LEVEL: z
+      .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
+      .default('info'),
+    NODE_ENV: z
+      .enum(['development', 'test', 'production'])
+      .default('development'),
+    SSRF_ALLOWED_HOSTS: z
+      .string()
+      .default('')
+      .transform((value) =>
+        value
+          .split(',')
+          .map((host) => host.trim())
+          .filter(Boolean),
+      )
+      .refine(
+        (hosts) =>
+          hosts.every((host) => {
+            if (!URL.canParse(`http://${host}`)) return false;
+            const url = new URL(`http://${host}`);
+            const hostname = url.hostname.startsWith('[')
+              ? url.hostname.slice(1, -1)
+              : url.hostname.replace(/\.$/, '');
+            const validHostname =
+              isIP(hostname) !== 0 ||
+              (hostname.length <= 253 &&
+                hostname
+                  .split('.')
+                  .every((label) =>
+                    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label),
+                  ));
+            return (
+              validHostname &&
+              !url.username &&
+              !url.password &&
+              !url.port &&
+              url.pathname === '/' &&
+              !url.search &&
+              !url.hash &&
+              !host.includes('/') &&
+              !host.includes('?') &&
+              !host.includes('#') &&
+              !host.includes('@') &&
+              !host.includes('\\') &&
+              (host.startsWith('[') ? host.endsWith(']') : !host.includes(':'))
+            );
+          }),
+        'Must contain exact hostnames or IP literals without ports',
+      )
+      .transform((hosts) =>
+        hosts.map((host) => new URL(`http://${host}`).hostname),
+      ),
+  })
+  .refine(
+    (env) =>
+      env.NODE_ENV !== 'production' || env.SSRF_ALLOWED_HOSTS.length === 0,
+    { path: ['SSRF_ALLOWED_HOSTS'], message: 'Must be empty in production' },
+  );
 
 export type Env = z.infer<typeof schema>;
 

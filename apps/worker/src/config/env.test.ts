@@ -20,4 +20,37 @@ describe('worker environment', () => {
       parseEnv({ DATABASE_URL: '', REDIS_URL: 'redis://localhost' }),
     ).toThrow(/DATABASE_URL/);
   });
+  it('accepts normalized exact exceptions only outside production', () => {
+    const base = {
+      DATABASE_URL: 'postgresql://localhost/db',
+      REDIS_URL: 'redis://localhost',
+    };
+    expect(
+      parseEnv({
+        ...base,
+        NODE_ENV: 'test',
+        SSRF_ALLOWED_HOSTS: ' Mock-Target, 127.1, [::1] ',
+      }).SSRF_ALLOWED_HOSTS,
+    ).toEqual(['mock-target', '127.0.0.1', '[::1]']);
+    expect(() =>
+      parseEnv({
+        ...base,
+        NODE_ENV: 'production',
+        SSRF_ALLOWED_HOSTS: 'mock-target',
+      }),
+    ).toThrow(/SSRF_ALLOWED_HOSTS/);
+    for (const host of [
+      '*.example.com',
+      'example.com:80',
+      'example.com/path',
+      'user@example.com',
+    ]) {
+      expect(() => parseEnv({ ...base, SSRF_ALLOWED_HOSTS: host })).toThrow(
+        /SSRF_ALLOWED_HOSTS/,
+      );
+    }
+    expect(
+      parseEnv({ ...base, NODE_ENV: 'production' }).SSRF_ALLOWED_HOSTS,
+    ).toEqual([]);
+  });
 });
