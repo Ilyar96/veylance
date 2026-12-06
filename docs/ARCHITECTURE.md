@@ -13,10 +13,13 @@ Compose-профиль `apps` собирает отдельные образы A
 ```mermaid
 flowchart LR
   M[Миграции] --> PG[(PostgreSQL)]
-  API --> PG
-  API --> Redis[(Redis)]
-  Worker --> PG
-  Worker --> Redis
+  API -->|Проекты и мониторы| PG
+  API -->|Расписание| Checks[(Redis: checks)]
+  Checks --> Worker
+  Worker -->|HTTP-проверка| Target[Целевой сайт]
+  Worker -->|Результаты и состояние| PG
+  Worker -->|check.completed| Events[(Redis: events)]
+  Events --> Logger[Потребитель событий]
 ```
 
 ## Архитектурные решения

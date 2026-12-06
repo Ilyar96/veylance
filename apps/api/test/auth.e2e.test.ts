@@ -1,5 +1,8 @@
 import { execFile } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
+import { channel } from 'node:diagnostics_channel';
+import { once } from 'node:events';
+import { ClientRequest, type Server } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { NestExpressApplication } from '@nestjs/platform-express';
@@ -15,17 +18,31 @@ import {
   UserSchema,
   createCursorPageSchema,
   EVENT_NAMES,
+  QUEUE_NAMES,
   MonitorEventSchema,
   type MonitorEvent,
+  type CheckCompleted,
 } from '@veylance/contracts';
-import { createLogger } from '@veylance/observability';
+import {
+  createLogger,
+  createQueueConnection,
+  QUEUE_PREFIX,
+} from '@veylance/observability';
 import { Redis } from 'ioredis';
-import type { Queue } from 'bullmq';
+import { Queue, Worker, type Job } from 'bullmq';
 import type { CheckJob } from '@veylance/contracts';
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from 'jose';
 import request, { type Response } from 'supertest';
 import { GenericContainer, type StartedTestContainer } from 'testcontainers';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import { z } from 'zod';
 import { createApp } from '../src/app.js';
 import { parseEnv } from '../src/config/env.js';
@@ -692,4 +709,253 @@ describe('Auth with PostgreSQL and Redis', () => {
       ),
     ).toBe(true);
   });
+
+  it('runs scheduled checks through the API and worker, including lifecycle and blocked addresses', async () => {
+    if (!app || !db || !postgres || !redisContainer)
+      throw new Error('Test infrastructure unavailable');
+    const workerPath = new URL(
+      '../../worker/src/modules/checks/process-check.ts',
+      import.meta.url,
+    ).href;
+    const envPath = new URL('../../worker/src/config/env.ts', import.meta.url)
+      .href;
+    const mockPath = new URL('../../mock-target/src/server.ts', import.meta.url)
+      .href;
+    const { processCheck } = (await import(workerPath)) as {
+      processCheck: (
+        job: Job<CheckJob>,
+        db: PrismaClient,
+        events: Queue<CheckCompleted>,
+        env: object,
+        checks: Queue<CheckJob>,
+      ) => Promise<void>;
+    };
+    const { parseEnv: parseWorkerEnv } = (await import(envPath)) as {
+      parseEnv: (input: Record<string, string>) => object;
+    };
+    const { createMockTargetServer } = (await import(mockPath)) as {
+      createMockTargetServer: () => Server;
+    };
+    const target = createMockTargetServer();
+    target.listen(0);
+    await once(target, 'listening');
+    const address = target.address();
+    if (!address || typeof address === 'string')
+      throw new Error('Missing target port');
+    let targetConnections = 0;
+    target.on('connection', () => targetConnections++);
+    const requestHosts: string[] = [];
+    const requests = channel('http.client.request.created');
+    const recordRequest = (message: unknown): void => {
+      if (
+        typeof message === 'object' &&
+        message !== null &&
+        'request' in message &&
+        message.request instanceof ClientRequest
+      ) {
+        const host = message.request.getHeader('host');
+        if (typeof host === 'string') requestHosts.push(host);
+      }
+    };
+    requests.subscribe(recordRequest);
+    const redisUrl = `redis://${redisContainer.getHost()}:${redisContainer.getMappedPort(6379)}`;
+    const producerConnection = createQueueConnection(redisUrl, false);
+    const workerConnection = createQueueConnection(redisUrl, true);
+    const checks = app.get<Queue<CheckJob>>(CHECKS_QUEUE);
+    const completed = new Queue<CheckCompleted>(QUEUE_NAMES.EVENTS, {
+      connection: producerConnection,
+      prefix: QUEUE_PREFIX,
+    });
+    const workerEnv = parseWorkerEnv({
+      DATABASE_URL: postgres.getConnectionUri(),
+      REDIS_URL: redisUrl,
+      NODE_ENV: 'test',
+      SSRF_ALLOWED_HOSTS: 'localhost',
+      CHECK_DEGRADED_THRESHOLD_MS: '10000',
+    });
+    const worker = new Worker<CheckJob>(
+      QUEUE_NAMES.CHECKS,
+      (job) => processCheck(job, db!, completed, workerEnv, checks),
+      { connection: workerConnection, prefix: QUEUE_PREFIX },
+    );
+    try {
+      await register();
+      const token = tokenSchema.parse((await login()).body).accessToken;
+      const project = ProjectSchema.parse(
+        (
+          await request(url)
+            .post('/api/projects')
+            .auth(token, { type: 'bearer' })
+            .send({ name: 'Pipeline' })
+            .expect(201)
+        ).body,
+      );
+      const path = `/api/projects/${project.id}/monitors`;
+      const input = {
+        name: 'Pipeline',
+        url: `http://localhost:${address.port}/flaky?pattern=SFS`,
+        method: 'GET',
+        intervalSeconds: 30,
+        timeoutSeconds: 3,
+        expectedStatusCodes: [200],
+        headers: {},
+        body: null,
+        keyword: null,
+      };
+      await request(url)
+        .post(path)
+        .auth(token, { type: 'bearer' })
+        .send({ ...input, intervalSeconds: 1 })
+        .expect(400);
+      const monitor = MonitorSchema.parse(
+        (
+          await request(url)
+            .post(path)
+            .auth(token, { type: 'bearer' })
+            .set('x-correlation-id', 'pipeline-test')
+            .send(input)
+            .expect(201)
+        ).body,
+      );
+      const scheduler = await checks.getJobScheduler(monitor.id);
+      expect(scheduler).toMatchObject({ every: 30000 });
+      if (!scheduler?.template?.data)
+        throw new Error('Missing scheduler template');
+      await checks.upsertJobScheduler(
+        monitor.id,
+        { every: 1500 },
+        {
+          name: 'check',
+          data: scheduler.template.data,
+          opts: scheduler.template.opts,
+        },
+      );
+      await vi.waitFor(
+        async () => {
+          expect(
+            await db!.checkResult.count({ where: { monitorId: monitor.id } }),
+          ).toBeGreaterThanOrEqual(3);
+          expect(
+            (await completed.getWaiting()).filter(
+              (job) => job.data.monitorId === monitor.id,
+            ),
+          ).toHaveLength(2);
+        },
+        { timeout: 10000, interval: 50 },
+      );
+      await request(url)
+        .post(`/api/monitors/${monitor.id}/pause`)
+        .auth(token, { type: 'bearer' })
+        .expect(200);
+      const results = await db.checkResult.findMany({
+        where: { monitorId: monitor.id },
+        orderBy: { checkedAt: 'asc' },
+      });
+      expect(
+        results.map((result) => [
+          result.status,
+          result.reason,
+          result.isRecheck,
+        ]),
+      ).toEqual([
+        ['up', null, false],
+        ['down', 'status', false],
+        ['up', null, false],
+      ]);
+      const published = (await completed.getWaiting()).filter(
+        (job) => job.data.monitorId === monitor.id,
+      );
+      expect(
+        published.map((job) => [job.data.status, job.data.correlationId]),
+      ).toEqual([
+        ['up', 'pipeline-test'],
+        ['up', 'pipeline-test'],
+      ]);
+      expect(requestHosts).toContain(`localhost:${address.port}`);
+      expect(await checks.getJobScheduler(monitor.id)).toBeUndefined();
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      expect(
+        await db.checkResult.count({ where: { monitorId: monitor.id } }),
+      ).toBe(3);
+      await request(url)
+        .post(`/api/monitors/${monitor.id}/resume`)
+        .auth(token, { type: 'bearer' })
+        .expect(200);
+      await vi.waitFor(
+        async () => {
+          expect(
+            await db!.checkResult.count({ where: { monitorId: monitor.id } }),
+          ).toBeGreaterThan(3);
+        },
+        { timeout: 10000, interval: 100 },
+      );
+      await request(url)
+        .patch(`/api/monitors/${monitor.id}`)
+        .auth(token, { type: 'bearer' })
+        .send({ intervalSeconds: 60 })
+        .expect(200);
+      expect(await checks.getJobScheduler(monitor.id)).toMatchObject({
+        every: 60000,
+      });
+      await request(url)
+        .delete(`/api/monitors/${monitor.id}`)
+        .auth(token, { type: 'bearer' })
+        .expect(204);
+      expect(await checks.getJobScheduler(monitor.id)).toBeUndefined();
+      expect(
+        await db.monitorState.findUnique({ where: { monitorId: monitor.id } }),
+      ).toBeNull();
+      expect(
+        await db.monitorConfig.findUnique({ where: { monitorId: monitor.id } }),
+      ).toBeNull();
+      expect(
+        await db.checkConfirmation.findUnique({
+          where: { monitorId: monitor.id },
+        }),
+      ).toBeNull();
+
+      for (const blockedUrl of [
+        `http://127.0.0.1:${address.port}/ok`,
+        'http://169.254.169.254/',
+      ]) {
+        const connectionsBefore = targetConnections;
+        const blocked = MonitorSchema.parse(
+          (
+            await request(url)
+              .post(path)
+              .auth(token, { type: 'bearer' })
+              .send({ ...input, url: blockedUrl })
+              .expect(201)
+          ).body,
+        );
+        await vi.waitFor(
+          async () => {
+            expect(
+              await db!.checkResult.findMany({
+                where: { monitorId: blocked.id },
+              }),
+            ).toMatchObject([
+              { status: 'down', reason: 'ssrf', tcpMs: null, statusCode: null },
+            ]);
+          },
+          { timeout: 10000, interval: 50 },
+        );
+        expect(targetConnections).toBe(connectionsBefore);
+        expect(requestHosts).not.toContain(new URL(blockedUrl).host);
+        await request(url)
+          .delete(`/api/monitors/${blocked.id}`)
+          .auth(token, { type: 'bearer' })
+          .expect(204);
+      }
+    } finally {
+      requests.unsubscribe(recordRequest);
+      await worker.close();
+      await completed.close();
+      workerConnection.disconnect();
+      producerConnection.disconnect();
+      await new Promise<void>((resolve, reject) =>
+        target.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+  }, 30000);
 });
