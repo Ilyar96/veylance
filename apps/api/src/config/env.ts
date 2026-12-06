@@ -61,6 +61,8 @@ const schema = z.object({
     .enum(['true', 'false'])
     .default('false')
     .transform((value) => value === 'true'),
+  BULL_BOARD_USER: z.string().default(''),
+  BULL_BOARD_PASSWORD: z.string().default(''),
   RATE_LIMIT_TTL_SECONDS: z.coerce.number().int().min(1).max(86400).default(60),
   RATE_LIMIT_GLOBAL: z.coerce.number().int().min(1).max(100000).default(300),
   MONITOR_LIMIT_PER_USER: z.coerce

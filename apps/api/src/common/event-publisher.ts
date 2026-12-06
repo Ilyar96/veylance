@@ -1,4 +1,3 @@
-import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { Global, Module } from '@nestjs/common';
 import type { MonitorEvent } from '@veylance/contracts';
@@ -11,16 +10,19 @@ export interface EventPublisher {
 }
 
 export class InProcessEventBus implements EventPublisher {
-  private readonly emitter = new EventEmitter();
+  private readonly listeners = new Set<
+    (event: MonitorEvent) => Promise<void>
+  >();
 
-  publish(event: MonitorEvent): Promise<void> {
-    this.emitter.emit('event', event);
-    return Promise.resolve();
+  async publish(event: MonitorEvent): Promise<void> {
+    await Promise.all([...this.listeners].map((listener) => listener(event)));
   }
 
-  subscribe(listener: (event: MonitorEvent) => void): () => void {
-    this.emitter.on('event', listener);
-    return () => this.emitter.off('event', listener);
+  subscribe(listener: (event: MonitorEvent) => Promise<void>): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
 }
 

@@ -20,6 +20,8 @@ import {
 } from '@veylance/contracts';
 import { createLogger } from '@veylance/observability';
 import { Redis } from 'ioredis';
+import type { Queue } from 'bullmq';
+import type { CheckJob } from '@veylance/contracts';
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from 'jose';
 import request, { type Response } from 'supertest';
 import { GenericContainer, type StartedTestContainer } from 'testcontainers';
@@ -28,6 +30,11 @@ import { z } from 'zod';
 import { createApp } from '../src/app.js';
 import { parseEnv } from '../src/config/env.js';
 import { InProcessEventBus } from '../src/common/event-publisher.js';
+import {
+  CHECKS_QUEUE,
+  SchedulerService,
+} from '../src/modules/monitoring/scheduler.service.js';
+import type { Env } from '../src/config/env.js';
 
 const credentials = {
   email: 'user@example.com',
@@ -54,6 +61,7 @@ describe('Auth with PostgreSQL and Redis', () => {
   let db: PrismaClient | undefined;
   let redis: Redis | undefined;
   let url: string;
+  let env: Env;
   const events: MonitorEvent[] = [];
 
   beforeAll(async () => {
@@ -87,7 +95,7 @@ describe('Auth with PostgreSQL and Redis', () => {
       privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
       publicKeyEncoding: { type: 'spki', format: 'pem' },
     });
-    const env = parseEnv({
+    env = parseEnv({
       DATABASE_URL: databaseUrl,
       REDIS_URL: redisUrl,
       JWT_PRIVATE_KEY: Buffer.from(privateKey).toString('base64'),
@@ -103,7 +111,10 @@ describe('Auth with PostgreSQL and Redis', () => {
     db = createPrismaClient({ connectionString: databaseUrl });
     redis = new Redis(redisUrl);
     app = await createApp(env, createLogger('silent'));
-    app.get(InProcessEventBus).subscribe((event) => events.push(event));
+    app.get(InProcessEventBus).subscribe((event) => {
+      events.push(event);
+      return Promise.resolve();
+    });
     await app.listen(0, '127.0.0.1');
     const address = app.getHttpServer().address();
     if (address === null || typeof address === 'string')
@@ -134,6 +145,44 @@ describe('Auth with PostgreSQL and Redis', () => {
       .expect(201);
     return UserSchema.parse(response.body).id;
   }
+
+  it('does not expose Bull Board in production and protects it in development', async () => {
+    for (const mode of ['production', 'development'] as const) {
+      const boardApp = await createApp(
+        {
+          ...env,
+          NODE_ENV: mode,
+          BULL_BOARD_USER: 'board',
+          BULL_BOARD_PASSWORD: 'local-password',
+        },
+        createLogger('silent'),
+      );
+      try {
+        await boardApp.init();
+        const server = boardApp.getHttpServer();
+        if (mode === 'production') {
+          await request(server).get('/admin/queues').expect(404);
+          await request(server).get('/admin/queues/api/queues').expect(404);
+        } else {
+          await request(server).get('/admin/queues').expect(401);
+          await request(server)
+            .get('/admin/queues')
+            .auth('board', 'wrong')
+            .expect(401);
+          await request(server)
+            .get('/admin/queues')
+            .auth('board', 'local-password')
+            .expect(200);
+          await request(server)
+            .get('/admin/queues/api/queues')
+            .auth('board', 'local-password')
+            .expect(200);
+        }
+      } finally {
+        await boardApp.close();
+      }
+    }
+  });
 
   async function login(): Promise<Response> {
     return request(url)
@@ -391,6 +440,16 @@ describe('Auth with PostgreSQL and Redis', () => {
       correlationId: 'monitor-create-test',
       payload: { ownerId, monitor: first },
     });
+    const checks = app!.get<Queue<CheckJob>>(CHECKS_QUEUE);
+    expect(await checks.getJobScheduler(first.id)).toMatchObject({
+      every: 30000,
+      name: 'check',
+      template: {
+        data: { monitor: first, correlationId: 'monitor-create-test' },
+      },
+    });
+    await app!.get(SchedulerService).handle(createdEvent);
+    expect(await checks.getJobSchedulersCount()).toBe(1);
     const parallel = await Promise.all(
       [0, 1].map(() =>
         request(url).post(path).auth(token, { type: 'bearer' }).send(input),
@@ -449,6 +508,10 @@ describe('Auth with PostgreSQL and Redis', () => {
       .send({ name: 'Updated', intervalSeconds: 60 })
       .expect(200);
     expect(MonitorSchema.parse(changed.body).name).toBe('Updated');
+    expect(await checks.getJobScheduler(first.id)).toMatchObject({
+      every: 60000,
+      template: { data: { monitor: { name: 'Updated', intervalSeconds: 60 } } },
+    });
     const firstPage = createCursorPageSchema(MonitorSchema).parse(
       (
         await request(url)
@@ -481,6 +544,7 @@ describe('Auth with PostgreSQL and Redis', () => {
       if (updatedAt) expect(monitor.updatedAt).toBe(updatedAt);
       updatedAt = monitor.updatedAt;
     }
+    expect(await checks.getJobScheduler(first.id)).toBeUndefined();
     const pausedPage = createCursorPageSchema(MonitorSchema).parse(
       (
         await request(url)
@@ -506,6 +570,9 @@ describe('Auth with PostgreSQL and Redis', () => {
       .auth(token, { type: 'bearer' })
       .expect(200);
     expect(MonitorSchema.parse(resumed.body).enabled).toBe(true);
+    expect(await checks.getJobScheduler(first.id)).toMatchObject({
+      every: 60000,
+    });
     const beforeDelete = events.length;
     await request(url)
       .delete(`/api/monitors/${first.id}`)
@@ -516,6 +583,7 @@ describe('Auth with PostgreSQL and Redis', () => {
       .delete(`/api/monitors/${first.id}`)
       .auth(token, { type: 'bearer' })
       .expect(204);
+    expect(await checks.getJobScheduler(first.id)).toBeUndefined();
     await request(url)
       .delete(`/api/projects/${project.id}`)
       .auth(token, { type: 'bearer' })

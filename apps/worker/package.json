@@ -17,7 +17,9 @@
   "dependencies": {
     "@nestjs/common": "^11.1.0",
     "@nestjs/core": "^11.1.0",
+    "@veylance/contracts": "workspace:^",
     "@veylance/observability": "workspace:*",
+    "bullmq": "^6.7.12",
     "dotenv": "^18.0.10",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",

@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { createLogger, createNestLogger } from '@veylance/observability';
 import { loadEnv } from './config/env.js';
+import { ChecksModule } from './modules/checks/checks.module.js';
 import {
   OperationsModule,
   OperationsService,
@@ -12,7 +13,12 @@ import {
 async function bootstrap(): Promise<void> {
   const env = loadEnv();
   const logger = createLogger(env.LOG_LEVEL);
-  @Module({ imports: [OperationsModule.configure(env, logger)] })
+  @Module({
+    imports: [
+      OperationsModule.configure(env, logger),
+      ChecksModule.configure(env, logger),
+    ],
+  })
   class AppModule {}
 
   const app = await NestFactory.createApplicationContext(AppModule, {
