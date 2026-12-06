@@ -18,6 +18,7 @@ import { RateLimitGuard, rateLimitOptions } from './common/rate-limit.js';
 import { configureHttpSecurity } from './common/http-security.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { OperationsModule } from './modules/operations/operations.module.js';
+import { ProjectsModule } from './modules/projects/projects.module.js';
 
 export async function createApp(
   env: Env,
@@ -28,6 +29,7 @@ export async function createApp(
       AccessTokenModule.configure(env),
       OperationsModule.configure(env, logger),
       AuthModule.configure(env, logger),
+      ProjectsModule.configure(env),
       ThrottlerModule.forRoot({
         ...rateLimitOptions(env),
         storage: new ThrottlerStorageRedisService(env.REDIS_URL, {

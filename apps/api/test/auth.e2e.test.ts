@@ -8,7 +8,11 @@ import {
   type StartedPostgreSqlContainer,
 } from '@testcontainers/postgresql';
 import { createPrismaClient, type PrismaClient } from '@veylance/db';
-import { UserSchema } from '@veylance/contracts';
+import {
+  ProjectSchema,
+  UserSchema,
+  createCursorPageSchema,
+} from '@veylance/contracts';
 import { createLogger } from '@veylance/observability';
 import { Redis } from 'ioredis';
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from 'jose';
@@ -86,6 +90,7 @@ describe('Auth with PostgreSQL and Redis', () => {
       RATE_LIMIT_GLOBAL: '100',
       RATE_LIMIT_AUTH_IP: '100',
       RATE_LIMIT_LOGIN_EMAIL: '3',
+      SWAGGER_ENABLED: 'true',
     });
     db = createPrismaClient({ connectionString: databaseUrl });
     redis = new Redis(redisUrl);
@@ -99,6 +104,7 @@ describe('Auth with PostgreSQL and Redis', () => {
 
   beforeEach(async () => {
     if (!db || !redis) throw new Error('Test infrastructure unavailable');
+    await db.project.deleteMany();
     await db.user.deleteMany();
     await redis.flushdb();
   });
@@ -212,5 +218,93 @@ describe('Auth with PostgreSQL and Redis', () => {
       .send(credentials)
       .expect(429);
     expect(Number(response.headers['retry-after'])).toBeGreaterThan(0);
+  });
+
+  it('isolates CRUD and paginates 50 projects with identical creation times', async () => {
+    const ownerId = await register();
+    const ownerToken = tokenSchema.parse((await login()).body).accessToken;
+    const otherCredentials = { ...credentials, email: 'other@example.com' };
+    await request(url)
+      .post('/api/auth/register')
+      .send(otherCredentials)
+      .expect(201);
+    const otherLogin = await request(url)
+      .post('/api/auth/login')
+      .set('X-Veylance-Request', '1')
+      .send(otherCredentials)
+      .expect(200);
+    const otherToken = tokenSchema.parse(otherLogin.body).accessToken;
+    await request(url).get('/api/projects').expect(401);
+    const created = await request(url)
+      .post('/api/projects')
+      .auth(ownerToken, { type: 'bearer' })
+      .send({ name: ' Project ' })
+      .expect(201);
+    const project = ProjectSchema.parse(created.body);
+    expect(project.name).toBe('Project');
+    for (const method of ['get', 'patch', 'delete'] as const) {
+      let req = request(url)
+        [method](`/api/projects/${project.id}`)
+        .auth(otherToken, { type: 'bearer' });
+      if (method === 'patch') req = req.send({ name: 'stolen' });
+      await req.expect(404);
+    }
+    await request(url)
+      .get(`/api/projects/${project.id}`)
+      .auth(ownerToken, { type: 'bearer' })
+      .expect(200);
+    await request(url)
+      .patch(`/api/projects/${project.id}`)
+      .auth(ownerToken, { type: 'bearer' })
+      .send({ name: 'Changed' })
+      .expect(200);
+    await request(url)
+      .delete(`/api/projects/${project.id}`)
+      .auth(ownerToken, { type: 'bearer' })
+      .expect(204);
+    if (!db) throw new Error('Test database unavailable');
+    await db.project.createMany({
+      data: Array.from({ length: 50 }, (_, index) => ({
+        ownerId,
+        name: `Project ${index}`,
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      })),
+    });
+    const pageSchema = createCursorPageSchema(ProjectSchema);
+    const ids: string[] = [];
+    let cursor: string | null = null;
+    const counts: number[] = [];
+    do {
+      const response = await request(url)
+        .get('/api/projects')
+        .auth(ownerToken, { type: 'bearer' })
+        .query({ limit: 20, ...(cursor ? { cursor } : {}) })
+        .expect(200);
+      const page = pageSchema.parse(response.body);
+      counts.push(page.items.length);
+      ids.push(...page.items.map((item) => item.id));
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(counts).toEqual([20, 20, 10]);
+    expect(new Set(ids).size).toBe(50);
+    await request(url)
+      .get('/api/projects')
+      .auth(otherToken, { type: 'bearer' })
+      .expect(200)
+      .expect(({ body }) =>
+        expect(pageSchema.parse(body).items).toHaveLength(0),
+      );
+    await request(url)
+      .get('/api/projects')
+      .auth(ownerToken, { type: 'bearer' })
+      .query({ cursor: 'bad' })
+      .expect(400);
+    const spec = await request(url).get('/docs-json').expect(200);
+    const paths = z
+      .object({ paths: z.record(z.string(), z.unknown()) })
+      .parse(spec.body).paths;
+    expect(paths['/api/projects']).toHaveProperty('post');
+    expect(paths['/api/projects/{id}']).toHaveProperty('delete');
+    await request(url).get('/docs').expect(200);
   });
 });
