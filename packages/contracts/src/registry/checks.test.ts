@@ -33,6 +33,24 @@ describe('check job contract', () => {
     expect(
       CheckJobSchema.safeParse({ ...job, isRecheck: undefined }).success,
     ).toBe(false);
+    expect(CheckJobSchema.safeParse({ ...job, isRecheck: true }).success).toBe(
+      false,
+    );
+    const confirmation = { checkedAt: job.monitor.createdAt, attempt: 1 };
+    expect(
+      CheckJobSchema.safeParse({ ...job, isRecheck: true, confirmation })
+        .success,
+    ).toBe(true);
+    expect(CheckJobSchema.safeParse({ ...job, confirmation }).success).toBe(
+      false,
+    );
+    expect(
+      CheckJobSchema.safeParse({
+        ...job,
+        isRecheck: true,
+        confirmation: { ...confirmation, attempt: 3 },
+      }).success,
+    ).toBe(false);
     expect(
       CheckJobSchema.safeParse({
         ...job,

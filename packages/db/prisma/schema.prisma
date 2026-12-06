@@ -45,11 +45,11 @@ model RefreshToken {
 }
 
 model Project {
-  id        String   @id @default(uuid()) @db.Uuid
-  ownerId   String   @map("owner_id") @db.Uuid
+  id        String    @id @default(uuid()) @db.Uuid
+  ownerId   String    @map("owner_id") @db.Uuid
   name      String
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
   monitors  Monitor[]
 
   @@index([ownerId, createdAt, id])
@@ -80,19 +80,23 @@ model Monitor {
 }
 
 model CheckResult {
-  monitorId  String   @map("monitor_id") @db.Uuid
-  checkedAt  DateTime @map("checked_at") @db.Timestamptz(3)
-  status     String
-  reason     String?
-  statusCode Int?     @map("status_code")
-  dnsMs      Float    @map("dns_ms")
-  tcpMs      Float?   @map("tcp_ms")
-  tlsMs      Float?   @map("tls_ms")
-  ttfbMs     Float?   @map("ttfb_ms")
-  totalMs    Float    @map("total_ms")
-  error      String?
+  monitorId    String   @map("monitor_id") @db.Uuid
+  checkedAt    DateTime @map("checked_at") @db.Timestamptz(3)
+  status       String
+  reason       String?
+  statusCode   Int?     @map("status_code")
+  dnsMs        Float    @map("dns_ms")
+  tcpMs        Float?   @map("tcp_ms")
+  tlsMs        Float?   @map("tls_ms")
+  ttfbMs       Float?   @map("ttfb_ms")
+  totalMs      Float    @map("total_ms")
+  error        String?
+  isRecheck    Boolean  @default(false) @map("is_recheck")
+  publishEvent Boolean  @default(true) @map("publish_event")
+  executionId  String?  @map("execution_id")
 
   @@id([monitorId, checkedAt])
+  @@index([monitorId, executionId])
   @@map("check_results")
   @@schema("monitoring")
 }
@@ -114,5 +118,26 @@ model DeletedMonitor {
   monitorId String @id @map("monitor_id") @db.Uuid
 
   @@map("deleted_monitors")
+  @@schema("monitoring")
+}
+
+model MonitorConfig {
+  monitorId String   @id @map("monitor_id") @db.Uuid
+  updatedAt DateTime @map("updated_at") @db.Timestamptz(3)
+  enabled   Boolean
+  revision  String?  @db.Uuid
+
+  @@map("monitor_config")
+  @@schema("monitoring")
+}
+
+model CheckConfirmation {
+  monitorId    String   @id @map("monitor_id") @db.Uuid
+  checkedAt    DateTime @map("checked_at") @db.Timestamptz(3)
+  startedAt    DateTime @map("started_at") @db.Timestamptz(3)
+  firstFailed  Boolean  @default(false) @map("first_failed")
+  secondFailed Boolean  @default(false) @map("second_failed")
+
+  @@map("check_confirmations")
   @@schema("monitoring")
 }

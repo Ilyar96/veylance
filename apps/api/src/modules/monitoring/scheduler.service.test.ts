@@ -26,6 +26,7 @@ const envelope = {
   version: 1 as const,
   occurredAt: monitor.createdAt,
   correlationId: 'request-id',
+  monitorRevision: id,
 };
 
 describe('monitor scheduling', () => {
@@ -37,8 +38,19 @@ describe('monitor scheduling', () => {
     const bus = new InProcessEventBus();
     const tx = {
       $executeRaw: vi.fn().mockResolvedValue(1),
-      deletedMonitor: { upsert: vi.fn().mockResolvedValue({}) },
+      deletedMonitor: {
+        upsert: vi.fn().mockResolvedValue({}),
+        findUnique: vi.fn().mockResolvedValue(null),
+      },
       monitorState: { deleteMany: vi.fn().mockResolvedValue({ count: 1 }) },
+      checkConfirmation: {
+        deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      monitorConfig: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        upsert: vi.fn().mockResolvedValue({}),
+        deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
     };
     const db = {
       $transaction: (fn: (value: typeof tx) => Promise<void>) => fn(tx),
@@ -67,6 +79,7 @@ describe('monitor scheduling', () => {
           projectId: id,
           ownerId: id,
           correlationId: 'request-id',
+          monitorRevision: id,
           isRecheck: false,
         },
         opts: {
@@ -92,6 +105,7 @@ describe('monitor scheduling', () => {
           projectId: id,
           ownerId: id,
           correlationId: 'request-id',
+          monitorRevision: id,
           isRecheck: false,
         },
         opts: {
@@ -132,7 +146,20 @@ describe('monitor scheduling', () => {
       removeJobScheduler: vi.fn().mockResolvedValue(true),
     };
     const bus = new InProcessEventBus();
-    const db = { monitorState: { deleteMany: vi.fn() } };
+    const tx = {
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      deletedMonitor: { findUnique: vi.fn().mockResolvedValue(null) },
+      monitorConfig: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        upsert: vi.fn().mockResolvedValue({}),
+      },
+      checkConfirmation: {
+        deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+    };
+    const db = {
+      $transaction: (fn: (value: typeof tx) => Promise<boolean>) => fn(tx),
+    };
     new SchedulerService(
       queue,
       bus,
@@ -145,5 +172,80 @@ describe('monitor scheduling', () => {
         payload: { ownerId: id, monitor },
       }),
     ).rejects.toThrow('Redis unavailable');
+  });
+
+  it('invalidates pending confirmations for a new revision even within the same millisecond', async () => {
+    const newRevision = '550e8400-e29b-41d4-a716-446655440001';
+    const queue = {
+      upsertJobScheduler: vi.fn().mockResolvedValue(undefined),
+      removeJobScheduler: vi.fn().mockResolvedValue(true),
+    };
+    const tx = {
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      deletedMonitor: { findUnique: vi.fn().mockResolvedValue(null) },
+      monitorConfig: {
+        findUnique: vi.fn().mockResolvedValue({
+          updatedAt: new Date(monitor.updatedAt),
+          revision: id,
+          enabled: true,
+        }),
+        upsert: vi.fn().mockResolvedValue({}),
+      },
+      checkConfirmation: {
+        deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
+    const db = {
+      $transaction: (fn: (value: typeof tx) => Promise<boolean>) => fn(tx),
+    };
+    const service = new SchedulerService(
+      queue,
+      new InProcessEventBus(),
+      db as unknown as PrismaClient,
+    );
+    await service.handle({
+      ...envelope,
+      eventId: newRevision,
+      type: EVENT_NAMES.MONITOR_UPDATED,
+      payload: { ownerId: id, monitor },
+    });
+    expect(tx.checkConfirmation.deleteMany).toHaveBeenCalledWith({
+      where: { monitorId: id },
+    });
+    expect(tx.monitorConfig.upsert).toHaveBeenCalledWith({
+      where: { monitorId: id },
+      create: {
+        monitorId: id,
+        updatedAt: new Date(monitor.updatedAt),
+        enabled: true,
+        revision: newRevision,
+      },
+      update: {
+        updatedAt: new Date(monitor.updatedAt),
+        enabled: true,
+        revision: newRevision,
+      },
+    });
+    expect(queue.upsertJobScheduler).toHaveBeenCalledWith(
+      id,
+      { every: 30000 },
+      {
+        name: 'check',
+        data: {
+          monitor,
+          projectId: id,
+          ownerId: id,
+          correlationId: 'request-id',
+          monitorRevision: newRevision,
+          isRecheck: false,
+        },
+        opts: {
+          attempts: 5,
+          backoff: { type: 'exponential', delay: 1000 },
+          removeOnComplete: 100,
+          removeOnFail: 100,
+        },
+      },
+    );
   });
 });

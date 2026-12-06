@@ -50,11 +50,50 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
           update: {},
         });
         await tx.monitorState.deleteMany({ where: { monitorId } });
+        await tx.checkConfirmation.deleteMany({ where: { monitorId } });
+        await tx.monitorConfig.deleteMany({ where: { monitorId } });
       });
       await this.queue.removeJobScheduler(monitorId);
       return;
     }
     const { monitor, ownerId } = event.payload;
+    const current = await this.db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${monitor.id}, 1))`;
+      if (
+        await tx.deletedMonitor.findUnique({ where: { monitorId: monitor.id } })
+      )
+        return false;
+      const previous = await tx.monitorConfig.findUnique({
+        where: { monitorId: monitor.id },
+      });
+      const updatedAt = new Date(monitor.updatedAt);
+      if (previous && previous.updatedAt > updatedAt) return false;
+      if (
+        !previous ||
+        previous.revision !== event.eventId ||
+        !monitor.enabled
+      ) {
+        await tx.checkConfirmation.deleteMany({
+          where: { monitorId: monitor.id },
+        });
+      }
+      await tx.monitorConfig.upsert({
+        where: { monitorId: monitor.id },
+        create: {
+          monitorId: monitor.id,
+          updatedAt,
+          enabled: monitor.enabled,
+          revision: event.eventId,
+        },
+        update: {
+          updatedAt,
+          enabled: monitor.enabled,
+          revision: event.eventId,
+        },
+      });
+      return true;
+    });
+    if (!current) return;
     if (!monitor.enabled) {
       await this.queue.removeJobScheduler(monitor.id);
       return;
@@ -69,6 +108,7 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
           projectId: monitor.projectId,
           ownerId,
           correlationId: event.correlationId,
+          monitorRevision: event.eventId,
           isRecheck: false,
         },
         opts: {

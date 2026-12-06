@@ -97,6 +97,7 @@ services:
 
   worker:
     profiles: [apps]
+    stop_grace_period: 330s
     build:
       context: .
       dockerfile: apps/worker/Dockerfile

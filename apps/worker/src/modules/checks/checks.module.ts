@@ -25,6 +25,7 @@ class ChecksProcessor implements OnModuleDestroy {
   private readonly connection;
   private readonly producerConnection;
   private readonly db;
+  private readonly checks;
   private readonly events;
   private readonly worker;
   private readonly eventsWorker;
@@ -39,6 +40,13 @@ class ChecksProcessor implements OnModuleDestroy {
       logger.error('Events Redis connection error'),
     );
     this.db = createPrismaClient({ connectionString: env.DATABASE_URL });
+    this.checks = new Queue<CheckJob>(QUEUE_NAMES.CHECKS, {
+      connection: this.producerConnection,
+      prefix: QUEUE_PREFIX,
+    });
+    this.checks.on('error', (error) =>
+      logger.error({ error: error.message }, 'Checks queue error'),
+    );
     this.events = new Queue<CheckCompleted>(QUEUE_NAMES.EVENTS, {
       connection: this.producerConnection,
       prefix: QUEUE_PREFIX,
@@ -52,10 +60,12 @@ class ChecksProcessor implements OnModuleDestroy {
     this.events.on('error', () => logger.error('Events queue error'));
     this.worker = new Worker<CheckJob>(
       QUEUE_NAMES.CHECKS,
-      (job) => processCheck(job, this.db, this.events, env),
+      (job) => processCheck(job, this.db, this.events, env, this.checks),
       {
         connection: this.connection,
         prefix: QUEUE_PREFIX,
+        lockDuration: 310_000,
+        stalledInterval: 30_000,
         concurrency: env.CHECK_CONCURRENCY,
         limiter: {
           max: env.CHECK_RATE_LIMIT_MAX,
@@ -81,26 +91,77 @@ class ChecksProcessor implements OnModuleDestroy {
       },
       { connection: this.connection, prefix: QUEUE_PREFIX },
     );
-    this.worker.on('error', () => logger.error('Checks worker error'));
-    this.eventsWorker.on('error', () => logger.error('Events worker error'));
+    this.worker.on('error', (error) =>
+      logger.error({ error: error.message }, 'Checks worker error'),
+    );
+    this.eventsWorker.on('error', (error) =>
+      logger.error({ error: error.message }, 'Events worker error'),
+    );
     this.worker.on('failed', (job, error) =>
       logger.error(
-        { jobId: job?.id, error: error.message },
+        {
+          jobId: job?.id,
+          correlationId: job?.data?.correlationId,
+          error: error.message,
+        },
         'Check job failed',
       ),
     );
     this.eventsWorker.on('failed', (job, error) =>
       logger.error(
-        { jobId: job?.id, error: error.message },
+        {
+          jobId: job?.id,
+          correlationId: job?.data?.correlationId,
+          error: error.message,
+        },
         'Event job failed',
       ),
     );
+    this.worker.on('stalled', (jobId) => {
+      logger.warn({ jobId }, 'Check job stalled');
+      void this.checks
+        .getJob(jobId)
+        .then((job) =>
+          logger.warn(
+            { jobId, correlationId: job?.data?.correlationId },
+            'Stalled check job details',
+          ),
+        )
+        .catch((error: unknown) =>
+          logger.error(
+            {
+              jobId,
+              error: error instanceof Error ? error.message : String(error),
+            },
+            'Could not load stalled check job',
+          ),
+        );
+    });
+    this.eventsWorker.on('stalled', (jobId) => {
+      logger.warn({ jobId }, 'Event job stalled');
+      void this.events
+        .getJob(jobId)
+        .then((job) =>
+          logger.warn(
+            { jobId, correlationId: job?.data?.correlationId },
+            'Stalled event job details',
+          ),
+        )
+        .catch((error: unknown) =>
+          logger.error(
+            {
+              jobId,
+              error: error instanceof Error ? error.message : String(error),
+            },
+            'Could not load stalled event job',
+          ),
+        );
+    });
   }
 
   async onModuleDestroy(): Promise<void> {
-    await this.worker.close();
-    await this.eventsWorker.close();
-    await this.events.close();
+    await Promise.all([this.worker.close(), this.eventsWorker.close()]);
+    await Promise.all([this.checks.close(), this.events.close()]);
     await this.db.$disconnect();
     this.connection.disconnect();
     this.producerConnection.disconnect();

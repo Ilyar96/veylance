@@ -24,6 +24,17 @@ async function bootstrap(): Promise<void> {
   const app = await NestFactory.createApplicationContext(AppModule, {
     logger: createNestLogger(logger),
   });
+  let stopping = false;
+  const startShutdownDeadline = () => {
+    if (stopping) return;
+    stopping = true;
+    setTimeout(() => {
+      logger.fatal('Worker shutdown deadline exceeded');
+      process.exit(1);
+    }, 320_000).unref();
+  };
+  process.once('SIGTERM', startShutdownDeadline);
+  process.once('SIGINT', startShutdownDeadline);
   app.enableShutdownHooks();
   try {
     await app.get<OperationsService>(SERVICE).listen(env.WORKER_PORT);

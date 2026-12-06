@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CheckCompleted, CheckJob } from '@veylance/contracts';
 import type { PrismaClient } from '@veylance/db';
+import type { JobsOptions } from 'bullmq';
 import { UnrecoverableError } from 'bullmq';
 import { checkHttpMonitor } from './classify-check.js';
 import { processCheck } from './process-check.js';
@@ -36,108 +37,285 @@ const data: CheckJob = {
   isRecheck: false,
 };
 
-function setup() {
-  let saved: Record<string, unknown> | null = null;
+function setup(initialStatus?: string) {
+  type Result = {
+    checkedAt: Date;
+    status: string;
+    publishEvent: boolean;
+    executionId: string | null;
+  };
+  type Confirmation = {
+    checkedAt: Date;
+    startedAt: Date;
+    firstFailed: boolean;
+    secondFailed: boolean;
+  };
+  const results = new Map<number, Result>();
+  let confirmation: Confirmation | null = null;
+  let state = initialStatus
+    ? { status: initialStatus, checkedAt: new Date('2025-01-01T00:00:00Z') }
+    : null;
   const tx = {
-    $executeRaw: vi.fn().mockResolvedValue(1),
+    $executeRaw: vi.fn(
+      (strings: TemplateStringsArray, ...values: unknown[]) => {
+        if (strings[0]?.includes('INSERT INTO monitoring.monitor_state')) {
+          state = { status: String(values[3]), checkedAt: values[4] as Date };
+        }
+        return Promise.resolve(1);
+      },
+    ),
     deletedMonitor: { findUnique: vi.fn().mockResolvedValue(null) },
+    monitorConfig: { findUnique: vi.fn().mockResolvedValue(null) },
+    monitorState: { findUnique: vi.fn(() => Promise.resolve(state)) },
     checkResult: {
-      createMany: vi.fn(
-        ({ data: rows }: { data: Record<string, unknown>[] }) => {
-          saved ??= rows[0] ?? null;
-          return Promise.resolve();
-        },
+      findFirst: vi.fn(({ where }: { where: { executionId: string } }) =>
+        Promise.resolve(
+          [...results.values()].find(
+            (value) => value.executionId === where.executionId,
+          ) ?? null,
+        ),
       ),
-      findUniqueOrThrow: vi.fn(() => Promise.resolve(saved)),
+      findUnique: vi.fn(
+        ({ where }: { where: { monitorId_checkedAt: { checkedAt: Date } } }) =>
+          Promise.resolve(
+            results.get(where.monitorId_checkedAt.checkedAt.getTime()) ?? null,
+          ),
+      ),
+      create: vi.fn(({ data: value }: { data: Result }) => {
+        results.set(value.checkedAt.getTime(), value);
+        return Promise.resolve(value);
+      }),
+    },
+    checkConfirmation: {
+      findUnique: vi.fn(() => Promise.resolve(confirmation)),
+      create: vi.fn(({ data: value }: { data: Confirmation }) => {
+        confirmation = { ...value, firstFailed: false, secondFailed: false };
+        return Promise.resolve(confirmation);
+      }),
+      update: vi.fn(({ data: value }: { data: Partial<Confirmation> }) => {
+        if (!confirmation) throw new Error('Missing confirmation');
+        confirmation = { ...confirmation, ...value };
+        return Promise.resolve(confirmation);
+      }),
+      delete: vi.fn(() => {
+        confirmation = null;
+        return Promise.resolve();
+      }),
     },
   };
   const db = {
-    checkResult: { findUnique: vi.fn(() => Promise.resolve(saved)) },
+    ...tx,
     $transaction: vi.fn((fn: (value: typeof tx) => Promise<unknown>) => fn(tx)),
-  };
-  const job = {
-    data: { ...data },
-    updateData: vi.fn((next: CheckJob) => {
-      job.data = next;
-      return Promise.resolve();
-    }),
   };
   const events = {
     add: vi
       .fn<
         (
           name: string,
-          event: CheckCompleted,
+          data: CheckCompleted,
           options: { jobId: string },
         ) => Promise<void>
       >()
       .mockResolvedValue(undefined),
   };
-  return {
-    tx,
-    db,
-    job,
-    events,
-    run: () => processCheck(job, db as unknown as PrismaClient, events, env),
+  const checks = {
+    add: vi
+      .fn<
+        (name: string, data: CheckJob, options: JobsOptions) => Promise<void>
+      >()
+      .mockResolvedValue(undefined),
   };
+  let nextJobId = 0;
+  function makeJob(jobData: CheckJob) {
+    const job = {
+      id: String(++nextJobId),
+      data: { ...jobData },
+      updateData: vi.fn((next: CheckJob) => {
+        job.data = next;
+        return Promise.resolve();
+      }),
+    };
+    return job;
+  }
+  async function run(job: ReturnType<typeof makeJob>) {
+    await processCheck(job, db as unknown as PrismaClient, events, env, checks);
+  }
+  return { tx, db, events, checks, results, makeJob, run };
+}
+
+function result(status: 'up' | 'down') {
+  vi.mocked(checkHttpMonitor).mockResolvedValue({
+    measurement: {
+      statusCode: status === 'up' ? 200 : 500,
+      keywordFound: true,
+      timings: { dns: 1, tcp: 2, tls: null, ttfb: 3, total: 6 },
+    },
+    classification:
+      status === 'up'
+        ? { status: 'up', reason: null }
+        : { status: 'down', reason: 'status' },
+  });
 }
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.mocked(checkHttpMonitor).mockResolvedValue({
-    measurement: {
-      statusCode: 500,
-      keywordFound: true,
-      timings: { dns: 1, tcp: 2, tls: null, ttfb: 3, total: 6 },
-    },
-    classification: { status: 'down', reason: 'status' },
-  });
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-06T10:00:00Z'));
+  result('down');
 });
+afterEach(() => vi.useRealTimers());
 
 describe('check processor', () => {
-  it('completes a failed site and publishes its persisted result', async () => {
+  it('confirms down only after both rechecks and reuses the saved result on retry', async () => {
     const test = setup();
-    await test.run();
-    const [name, event, options] = test.events.add.mock.calls[0]!;
-    expect(name).toBe('check.completed');
-    expect(event).toMatchObject({
-      status: 'down',
-      reason: 'status',
-      statusCode: 500,
+    const original = test.makeJob(data);
+    await test.run(original);
+    expect(test.events.add).not.toHaveBeenCalled();
+    expect(test.checks.add).toHaveBeenCalledTimes(2);
+    expect(test.checks.add.mock.calls.map((call) => call[2].delay)).toEqual([
+      10000, 20000,
+    ]);
+    const first = test.makeJob(test.checks.add.mock.calls[0]![1]);
+    const second = test.makeJob(test.checks.add.mock.calls[1]![1]);
+    vi.advanceTimersByTime(10000);
+    await test.run(first);
+    expect(test.events.add).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(10000);
+    await test.run(second);
+    expect(test.events.add).toHaveBeenCalledTimes(1);
+    expect(test.events.add.mock.calls[0]![1]).toMatchObject({ status: 'down' });
+    await test.run(second);
+    expect(test.results.size).toBe(3);
+    expect(test.events.add.mock.calls[1]![2]).toEqual(
+      test.events.add.mock.calls[0]![2],
+    );
+    expect(checkHttpMonitor).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([1, 2])(
+    'cancels the confirmation when recheck %i succeeds',
+    async (successfulAttempt) => {
+      const test = setup();
+      await test.run(test.makeJob(data));
+      const first = test.makeJob(test.checks.add.mock.calls[0]![1]);
+      const second = test.makeJob(test.checks.add.mock.calls[1]![1]);
+      result(successfulAttempt === 1 ? 'up' : 'down');
+      vi.advanceTimersByTime(10000);
+      await test.run(first);
+      result(successfulAttempt === 2 ? 'up' : 'down');
+      vi.advanceTimersByTime(10000);
+      await test.run(second);
+      expect(test.events.add).not.toHaveBeenCalled();
+      expect(test.results.size).toBe(successfulAttempt === 1 ? 2 : 3);
+    },
+  );
+
+  it('confirms only after both rechecks even if they finish out of order', async () => {
+    const test = setup();
+    await test.run(test.makeJob(data));
+    const first = test.makeJob(test.checks.add.mock.calls[0]![1]);
+    const second = test.makeJob(test.checks.add.mock.calls[1]![1]);
+    vi.advanceTimersByTime(20000);
+    await test.run(second);
+    expect(test.events.add).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    await test.run(first);
+    expect(test.events.add).toHaveBeenCalledTimes(1);
+    expect(test.events.add.mock.calls[0]![1]).toMatchObject({ status: 'down' });
+  });
+
+  it('publishes a scheduled down immediately when already confirmed down', async () => {
+    const test = setup('down');
+    await test.run(test.makeJob(data));
+    expect(test.checks.add).not.toHaveBeenCalled();
+    expect(test.events.add.mock.calls[0]![1]).toMatchObject({ status: 'down' });
+  });
+
+  it('publishes recovery immediately without rechecks', async () => {
+    const test = setup('down');
+    result('up');
+    await test.run(test.makeJob(data));
+    expect(test.checks.add).not.toHaveBeenCalled();
+    expect(test.events.add.mock.calls[0]![1]).toMatchObject({ status: 'up' });
+  });
+
+  it('retries scheduling without rerunning the HTTP check', async () => {
+    const test = setup();
+    const job = test.makeJob(data);
+    test.checks.add.mockRejectedValueOnce(new Error('redis unavailable'));
+    await expect(test.run(job)).rejects.toThrow('redis unavailable');
+    await test.run(job);
+    expect(checkHttpMonitor).toHaveBeenCalledTimes(1);
+    expect(test.checks.add).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps distinct jobs started in the same millisecond idempotent', async () => {
+    const test = setup();
+    result('up');
+    const first = test.makeJob(data);
+    const second = test.makeJob(data);
+    await test.run(first);
+    await test.run(second);
+    await test.run(second);
+    expect(test.results.size).toBe(2);
+    expect(checkHttpMonitor).toHaveBeenCalledTimes(2);
+    expect(test.events.add.mock.calls[0]![2]).not.toEqual(
+      test.events.add.mock.calls[1]![2],
+    );
+    expect(test.events.add.mock.calls[1]![2]).toEqual(
+      test.events.add.mock.calls[2]![2],
+    );
+  });
+
+  it('skips paused or deleted monitors and rejects invalid jobs', async () => {
+    const test = setup();
+    test.tx.monitorConfig.findUnique.mockResolvedValue({
+      enabled: false,
+      updatedAt: new Date(data.monitor.updatedAt),
     });
-    expect(options.jobId).toMatch(new RegExp(`^${id}-\\d+$`));
-    expect(test.tx.checkResult.createMany).toHaveBeenCalledTimes(1);
-  });
-
-  it('propagates database failures and reuses the result after publication fails', async () => {
-    const test = setup();
-    test.db.$transaction.mockRejectedValueOnce(
-      new Error('database unavailable'),
-    );
-    await expect(test.run()).rejects.toThrow('database unavailable');
-    const checkedAt = test.job.data.checkedAt;
-    test.events.add.mockRejectedValueOnce(new Error('redis unavailable'));
-    await expect(test.run()).rejects.toThrow('redis unavailable');
-    await test.run();
-    expect(test.job.data.checkedAt).toBe(checkedAt);
-    expect(test.tx.checkResult.createMany).toHaveBeenCalledTimes(1);
-    expect(test.events.add.mock.calls[0]).toEqual(
-      test.events.add.mock.calls[1],
-    );
-  });
-
-  it('rejects invalid data without allowing a retry', async () => {
-    const test = setup();
-    test.job.data.correlationId = '';
-    await expect(test.run()).rejects.toBeInstanceOf(UnrecoverableError);
-    expect(test.db.checkResult.findUnique).not.toHaveBeenCalled();
-  });
-
-  it('does not recreate state or publish after a monitor is deleted', async () => {
-    const test = setup();
+    await test.run(test.makeJob(data));
+    expect(checkHttpMonitor).not.toHaveBeenCalled();
+    test.tx.monitorConfig.findUnique.mockResolvedValue(null);
     test.tx.deletedMonitor.findUnique.mockResolvedValue({ monitorId: id });
-    await test.run();
-    expect(test.tx.checkResult.createMany).not.toHaveBeenCalled();
+    await test.run(test.makeJob(data));
+    expect(checkHttpMonitor).not.toHaveBeenCalled();
+    const invalid = test.makeJob({ ...data, correlationId: '' });
+    await expect(test.run(invalid)).rejects.toBeInstanceOf(UnrecoverableError);
+  });
+
+  it('ignores a recheck paused while its HTTP request is in flight', async () => {
+    const test = setup();
+    await test.run(test.makeJob(data));
+    const recheck = test.makeJob(test.checks.add.mock.calls[0]![1]);
+    vi.advanceTimersByTime(10000);
+    vi.mocked(checkHttpMonitor).mockImplementationOnce(() => {
+      test.tx.monitorConfig.findUnique.mockResolvedValue({
+        enabled: false,
+        updatedAt: new Date(data.monitor.updatedAt),
+      });
+      return Promise.resolve({
+        measurement: {
+          statusCode: 500,
+          keywordFound: true,
+          timings: { dns: 1, tcp: 2, tls: null, ttfb: 3, total: 6 },
+        },
+        classification: { status: 'down', reason: 'status' },
+      });
+    });
+    await test.run(recheck);
+    expect(test.results.size).toBe(1);
+    expect(test.events.add).not.toHaveBeenCalled();
+  });
+
+  it('rejects a stale revision even when two configuration updates share a timestamp', async () => {
+    const test = setup();
+    test.tx.monitorConfig.findUnique.mockResolvedValue({
+      enabled: true,
+      updatedAt: new Date(data.monitor.updatedAt),
+      revision: '550e8400-e29b-41d4-a716-446655440001',
+    });
+    await test.run(test.makeJob({ ...data, monitorRevision: id }));
+    expect(checkHttpMonitor).not.toHaveBeenCalled();
     expect(test.events.add).not.toHaveBeenCalled();
   });
 });
