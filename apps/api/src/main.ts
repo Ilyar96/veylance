@@ -7,18 +7,28 @@ import {
   createNestLogger,
 } from '@veylance/observability';
 import { loadEnv } from './config/env.js';
+import { AllExceptionsFilter } from './common/all-exceptions.filter.js';
+import { ZodValidationPipe } from './common/zod-validation.pipe.js';
+import { AuthModule } from './modules/auth/auth.module.js';
 import { OperationsModule } from './modules/operations/operations.module.js';
 
 async function bootstrap(): Promise<void> {
   const env = loadEnv();
   const logger = createLogger(env.LOG_LEVEL);
-  @Module({ imports: [OperationsModule.configure(env, logger)] })
+  @Module({
+    imports: [
+      OperationsModule.configure(env, logger),
+      AuthModule.configure(env),
+    ],
+  })
   class AppModule {}
 
   const app = await NestFactory.create(AppModule, {
     logger: createNestLogger(logger),
   });
   app.use(correlationMiddleware(logger));
+  app.useGlobalPipes(new ZodValidationPipe());
+  app.useGlobalFilters(new AllExceptionsFilter(logger));
   app.setGlobalPrefix('api', {
     exclude: [
       { path: 'health', method: RequestMethod.GET },

@@ -2,7 +2,7 @@
 
 Veylance — проект платформы мониторинга сайтов и API: проверки по расписанию, показатели доступности и задержки, SSL, инциденты и уведомления.
 
-Репозиторий использует Node.js 24, pnpm workspaces и Turborepo с общими конфигурациями TypeScript, ESLint и Prettier. Docker Compose предоставляет PostgreSQL с TimescaleDB, Redis и Mailpit для локальной разработки. Пакеты содержат Prisma-клиент, общие контракты и средства наблюдаемости. NestJS-приложения API и worker предоставляют служебные эндпоинты; бизнес-функции пока не реализованы.
+Репозиторий использует Node.js 24, pnpm workspaces и Turborepo с общими конфигурациями TypeScript, ESLint и Prettier. Docker Compose предоставляет PostgreSQL с TimescaleDB, Redis и Mailpit для локальной разработки. Пакеты содержат Prisma-клиент, общие контракты и средства наблюдаемости. API поддерживает регистрацию пользователя; вход и токены пока не реализованы.
 
 Из корня репозитория доступны `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm test` и `pnpm format:check`; на Windows при ограничениях PowerShell используйте `pnpm.cmd`.
 
