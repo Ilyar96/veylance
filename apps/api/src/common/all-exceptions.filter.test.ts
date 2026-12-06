@@ -67,9 +67,25 @@ describe('AllExceptionsFilter', () => {
       message: 'Internal server error',
       correlationId: 'request-id',
     });
+
     expect(result.log).toHaveBeenCalledWith(
       { err: error },
       'Unhandled exception',
+    );
+  });
+  it('does not log query parameters from Prisma errors', () => {
+    const result = run(
+      new Prisma.PrismaClientValidationError('authorization: private-token', {
+        clientVersion: '7',
+      }),
+    );
+    expect(result.status).toBe(500);
+    expect(result.log).toHaveBeenCalledWith(
+      { errorType: 'PrismaClientValidationError' },
+      'Database error',
+    );
+    expect(JSON.stringify(result.log.mock.calls)).not.toContain(
+      'private-token',
     );
   });
 });

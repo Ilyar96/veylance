@@ -10,6 +10,8 @@ import {
 import { createPrismaClient, type PrismaClient } from '@veylance/db';
 import {
   ProjectSchema,
+  MonitorSchema,
+  ErrorResponseSchema,
   UserSchema,
   createCursorPageSchema,
 } from '@veylance/contracts';
@@ -90,6 +92,7 @@ describe('Auth with PostgreSQL and Redis', () => {
       RATE_LIMIT_GLOBAL: '100',
       RATE_LIMIT_AUTH_IP: '100',
       RATE_LIMIT_LOGIN_EMAIL: '3',
+      MONITOR_LIMIT_PER_USER: '2',
       SWAGGER_ENABLED: 'true',
     });
     db = createPrismaClient({ connectionString: databaseUrl });
@@ -270,6 +273,7 @@ describe('Auth with PostgreSQL and Redis', () => {
         createdAt: new Date('2026-01-01T00:00:00.000Z'),
       })),
     });
+
     const pageSchema = createCursorPageSchema(ProjectSchema);
     const ids: string[] = [];
     let cursor: string | null = null;
@@ -305,6 +309,196 @@ describe('Auth with PostgreSQL and Redis', () => {
       .parse(spec.body).paths;
     expect(paths['/api/projects']).toHaveProperty('post');
     expect(paths['/api/projects/{id}']).toHaveProperty('delete');
+    expect(paths['/api/projects/{projectId}/monitors']).toHaveProperty('post');
+    expect(paths['/api/monitors/{id}/pause']).toHaveProperty('post');
     await request(url).get('/docs').expect(200);
+  });
+
+  it('enforces monitor ownership, validation, status and concurrent user limits', async () => {
+    await register();
+    const token = tokenSchema.parse((await login()).body).accessToken;
+    const otherCredentials = { ...credentials, email: 'other@example.com' };
+    await request(url)
+      .post('/api/auth/register')
+      .send(otherCredentials)
+      .expect(201);
+    const otherLogin = await request(url)
+      .post('/api/auth/login')
+      .set('X-Veylance-Request', '1')
+      .send(otherCredentials)
+      .expect(200);
+    const other = tokenSchema.parse(otherLogin.body).accessToken;
+    const project = ProjectSchema.parse(
+      (
+        await request(url)
+          .post('/api/projects')
+          .auth(token, { type: 'bearer' })
+          .send({ name: 'Monitors' })
+          .expect(201)
+      ).body,
+    );
+    const input = {
+      name: 'Site',
+      url: 'https://example.com',
+      method: 'GET',
+      intervalSeconds: 30,
+      timeoutSeconds: 10,
+      expectedStatusCodes: [200],
+      headers: { authorization: 'private-test-token' },
+      body: null,
+      keyword: null,
+    };
+    const path = `/api/projects/${project.id}/monitors`;
+    for (const invalid of [
+      { url: 'ftp://example.com' },
+      { intervalSeconds: 29 },
+    ]) {
+      const response = await request(url)
+        .post(path)
+        .auth(token, { type: 'bearer' })
+        .send({ ...input, ...invalid })
+        .expect(400);
+      expect(ErrorResponseSchema.parse(response.body).details?.[0]?.path).toBe(
+        Object.keys(invalid)[0],
+      );
+    }
+    await request(url)
+      .post(path)
+      .auth(other, { type: 'bearer' })
+      .send(input)
+      .expect(404);
+    await request(url).get(path).auth(other, { type: 'bearer' }).expect(404);
+    const first = MonitorSchema.parse(
+      (
+        await request(url)
+          .post(path)
+          .auth(token, { type: 'bearer' })
+          .send(input)
+          .expect(201)
+      ).body,
+    );
+    const parallel = await Promise.all(
+      [0, 1].map(() =>
+        request(url).post(path).auth(token, { type: 'bearer' }).send(input),
+      ),
+    );
+    expect(parallel.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(
+      ErrorResponseSchema.parse(parallel.find((r) => r.status === 409)?.body)
+        .code,
+    ).toBe('MONITOR_LIMIT_EXCEEDED');
+    await request(url)
+      .post(path)
+      .auth(token, { type: 'bearer' })
+      .send(input)
+      .expect(409)
+      .expect(({ body }) =>
+        expect(ErrorResponseSchema.parse(body).code).toBe(
+          'MONITOR_LIMIT_EXCEEDED',
+        ),
+      );
+    const anotherProject = ProjectSchema.parse(
+      (
+        await request(url)
+          .post('/api/projects')
+          .auth(token, { type: 'bearer' })
+          .send({ name: 'Another project' })
+          .expect(201)
+      ).body,
+    );
+    await request(url)
+      .post(`/api/projects/${anotherProject.id}/monitors`)
+      .auth(token, { type: 'bearer' })
+      .send(input)
+      .expect(409);
+    for (const method of ['get', 'patch', 'delete'] as const) {
+      let req = request(url)
+        [method](`/api/monitors/${first.id}`)
+        .auth(other, { type: 'bearer' });
+      if (method === 'patch') req = req.send({ name: 'stolen' });
+      await req.expect(404);
+    }
+    for (const action of ['pause', 'resume']) {
+      await request(url)
+        .post(`/api/monitors/${first.id}/${action}`)
+        .auth(other, { type: 'bearer' })
+        .expect(404);
+    }
+    await request(url)
+      .patch(`/api/monitors/${first.id}`)
+      .auth(token, { type: 'bearer' })
+      .send({ timeoutSeconds: 30 })
+      .expect(400);
+    const changed = await request(url)
+      .patch(`/api/monitors/${first.id}`)
+      .auth(token, { type: 'bearer' })
+      .send({ name: 'Updated', intervalSeconds: 60 })
+      .expect(200);
+    expect(MonitorSchema.parse(changed.body).name).toBe('Updated');
+    const firstPage = createCursorPageSchema(MonitorSchema).parse(
+      (
+        await request(url)
+          .get(path)
+          .auth(token, { type: 'bearer' })
+          .query({ limit: 1 })
+          .expect(200)
+      ).body,
+    );
+    expect(firstPage.nextCursor).not.toBeNull();
+    const secondPage = createCursorPageSchema(MonitorSchema).parse(
+      (
+        await request(url)
+          .get(path)
+          .auth(token, { type: 'bearer' })
+          .query({ limit: 1, cursor: firstPage.nextCursor })
+          .expect(200)
+      ).body,
+    );
+    expect(secondPage.items[0]?.id).not.toBe(firstPage.items[0]?.id);
+    expect(secondPage.nextCursor).toBeNull();
+    let updatedAt: string | undefined;
+    for (let i = 0; i < 2; i++) {
+      const paused = await request(url)
+        .post(`/api/monitors/${first.id}/pause`)
+        .auth(token, { type: 'bearer' })
+        .expect(200);
+      const monitor = MonitorSchema.parse(paused.body);
+      expect(monitor.enabled).toBe(false);
+      if (updatedAt) expect(monitor.updatedAt).toBe(updatedAt);
+      updatedAt = monitor.updatedAt;
+    }
+    const pausedPage = createCursorPageSchema(MonitorSchema).parse(
+      (
+        await request(url)
+          .get(path)
+          .auth(token, { type: 'bearer' })
+          .query({ status: 'paused' })
+          .expect(200)
+      ).body,
+    );
+    expect(pausedPage.items.map((monitor) => monitor.id)).toEqual([first.id]);
+    const activePage = createCursorPageSchema(MonitorSchema).parse(
+      (
+        await request(url)
+          .get(path)
+          .auth(token, { type: 'bearer' })
+          .query({ status: 'active', limit: 1 })
+          .expect(200)
+      ).body,
+    );
+    expect(activePage.items).toHaveLength(1);
+    const resumed = await request(url)
+      .post(`/api/monitors/${first.id}/resume`)
+      .auth(token, { type: 'bearer' })
+      .expect(200);
+    expect(MonitorSchema.parse(resumed.body).enabled).toBe(true);
+    await request(url)
+      .delete(`/api/projects/${project.id}`)
+      .auth(token, { type: 'bearer' })
+      .expect(204);
+    await request(url)
+      .get(`/api/monitors/${first.id}`)
+      .auth(token, { type: 'bearer' })
+      .expect(404);
   });
 });

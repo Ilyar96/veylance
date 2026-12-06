@@ -50,8 +50,31 @@ model Project {
   name      String
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  monitors  Monitor[]
 
   @@index([ownerId, createdAt, id])
   @@map("projects")
+  @@schema("projects")
+}
+
+model Monitor {
+  id                  String   @id @default(uuid()) @db.Uuid
+  projectId           String   @map("project_id") @db.Uuid
+  project             Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name                String
+  url                 String
+  method              String
+  intervalSeconds     Int      @map("interval_seconds")
+  timeoutSeconds      Int      @map("timeout_seconds")
+  expectedStatusCodes Int[]    @map("expected_status_codes")
+  headers             Json
+  body                String?
+  keyword             String?
+  enabled             Boolean  @default(true)
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([projectId, createdAt, id])
+  @@map("monitors")
   @@schema("projects")
 }

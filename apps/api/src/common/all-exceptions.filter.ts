@@ -49,6 +49,14 @@ export class AllExceptionsFilter implements ExceptionFilter {
       status = exception.getStatus();
       body.code = `HTTP_${status}`;
       const payload = exception.getResponse();
+      if (
+        status === 409 &&
+        typeof payload === 'object' &&
+        payload !== null &&
+        'code' in payload &&
+        payload.code === 'MONITOR_LIMIT_EXCEEDED'
+      )
+        body.code = 'MONITOR_LIMIT_EXCEEDED';
       const message =
         typeof payload === 'string'
           ? payload
@@ -65,6 +73,22 @@ export class AllExceptionsFilter implements ExceptionFilter {
             : (STATUS_CODES[status] ?? 'HTTP error');
       if (status >= 500)
         this.logger.error({ err: exception }, 'HTTP exception');
+    } else if (
+      exception instanceof Prisma.PrismaClientKnownRequestError ||
+      exception instanceof Prisma.PrismaClientUnknownRequestError ||
+      exception instanceof Prisma.PrismaClientValidationError ||
+      exception instanceof Prisma.PrismaClientInitializationError ||
+      exception instanceof Prisma.PrismaClientRustPanicError
+    ) {
+      this.logger.error(
+        {
+          errorType: exception.name,
+          ...(exception instanceof Prisma.PrismaClientKnownRequestError && {
+            code: exception.code,
+          }),
+        },
+        'Database error',
+      );
     } else {
       this.logger.error({ err: exception }, 'Unhandled exception');
     }

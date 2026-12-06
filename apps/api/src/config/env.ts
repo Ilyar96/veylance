@@ -63,6 +63,12 @@ const schema = z.object({
     .transform((value) => value === 'true'),
   RATE_LIMIT_TTL_SECONDS: z.coerce.number().int().min(1).max(86400).default(60),
   RATE_LIMIT_GLOBAL: z.coerce.number().int().min(1).max(100000).default(300),
+  MONITOR_LIMIT_PER_USER: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(100000)
+    .default(100),
   RATE_LIMIT_AUTH_IP: z.coerce.number().int().min(1).max(100000).default(10),
   RATE_LIMIT_LOGIN_EMAIL: z.coerce
     .number()

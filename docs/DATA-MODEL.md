@@ -12,7 +12,7 @@
 | `incidents`     | Модуль инцидентов             |
 | `notifications` | Модуль уведомлений            |
 
-Схемы созданы миграцией `20261205120000_init_module_schemas` через `CREATE SCHEMA IF NOT EXISTS`: Prisma не создаёт схемы, в которых нет моделей. Таблицы `auth` описаны миграцией `20261205170000_auth_users`, таблица проектов — `20261206082145_projects`; в остальных схемах моделей пока нет.
+Схемы созданы миграцией `20261205120000_init_module_schemas` через `CREATE SCHEMA IF NOT EXISTS`: Prisma не создаёт схемы, в которых нет моделей. Таблицы `auth` описаны миграцией `20261205170000_auth_users`, таблицы проектов и мониторов — `20261206082145_projects` и `20261206083010_monitors`; в остальных схемах моделей пока нет.
 
 ## Auth
 
@@ -42,6 +42,36 @@ Email уникален и ограничение БД требует нижни�
 ## Projects
 
 `projects.projects` хранит UUID `id`, UUID `owner_id`, `name`, `created_at` и `updated_at`. Владелец хранится без межсхемного внешнего ключа; удаление пользователя не удаляет проект автоматически. Составной индекс `(owner_id, created_at, id)` поддерживает выборку владельца в порядке курсорной пагинации. Время проекта хранится с точностью до миллисекунд, чтобы курсор точно соответствовал значениям JavaScript `Date`.
+
+```mermaid
+erDiagram
+  projects ||--o{ monitors : "project_id"
+  projects {
+    uuid id PK
+    uuid owner_id
+    text name
+    timestamptz created_at
+    timestamptz updated_at
+  }
+  monitors {
+    uuid id PK
+    uuid project_id FK
+    text name
+    text url
+    text method
+    int interval_seconds
+    int timeout_seconds
+    int_array expected_status_codes
+    jsonb headers
+    text body
+    text keyword
+    boolean enabled
+    timestamptz created_at
+    timestamptz updated_at
+  }
+```
+
+`projects.monitors` каскадно удаляется вместе с проектом. Индекс `(project_id, created_at, id)` поддерживает пагинацию; время хранится с точностью до миллисекунд. Проверки конфигурации выполняются API через общие контракты, а не ограничениями БД. Секреты в заголовках и теле хранятся без шифрования на уровне приложения; см. [безопасность](SECURITY.md).
 
 ## Соглашения для моделей
 

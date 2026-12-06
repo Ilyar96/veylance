@@ -40,6 +40,8 @@ import { z } from 'zod';
 import { AccessTokenGuard, CurrentUser } from '../../common/access-token.js';
 import type { Env } from '../../config/env.js';
 import { PROJECTS_DB, ProjectsService } from './projects.service.js';
+import { MonitorsController } from './monitors.controller.js';
+import { MONITOR_LIMIT, MonitorsService } from './monitors.service.js';
 
 class CreateProjectDto implements CreateProjectRequest {
   static readonly schema = CreateProjectRequestSchema;
@@ -176,13 +178,15 @@ export class ProjectsModule {
   static configure(env: Env): DynamicModule {
     return {
       module: ProjectsModule,
-      controllers: [ProjectsController],
+      controllers: [ProjectsController, MonitorsController],
       providers: [
         {
           provide: PROJECTS_DB,
           useValue: createPrismaClient({ connectionString: env.DATABASE_URL }),
         },
         ProjectsService,
+        MonitorsService,
+        { provide: MONITOR_LIMIT, useValue: env.MONITOR_LIMIT_PER_USER },
         DatabaseCleanup,
       ],
     };
