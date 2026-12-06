@@ -12,7 +12,8 @@
     "start": "node dist/main.js",
     "lint": "eslint --flag v10_config_lookup_from_file .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "vitest run --config vitest.e2e.config.ts"
   },
   "dependencies": {
     "@nest-lab/throttler-storage-redis": "^1.2.0",
@@ -35,11 +36,15 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@testcontainers/postgresql": "^11.11.0",
     "@types/cookie-parser": "^1.4.10",
     "@types/express": "^5.0.6",
     "@types/node": "^24.0.0",
+    "@types/supertest": "^6.0.3",
     "@veylance/config": "workspace:*",
     "eslint": "^9.39.5",
+    "supertest": "^7.1.4",
+    "testcontainers": "^11.11.0",
     "tsx": "^4.21.0",
     "typescript": "~6.0.0",
     "vitest": "^5.1.2"
