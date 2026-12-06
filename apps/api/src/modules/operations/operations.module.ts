@@ -14,6 +14,7 @@ import {
 } from '@veylance/observability';
 import type { ServerResponse } from 'node:http';
 import type { Env } from '../../config/env.js';
+import { SkipThrottle } from '@nestjs/throttler';
 
 type Logger = ReturnType<typeof createLogger>;
 const HEALTH = Symbol('HEALTH');
@@ -21,6 +22,7 @@ const METRICS = Symbol('METRICS');
 type Metrics = ReturnType<typeof createMetrics>;
 
 @Controller()
+@SkipThrottle({ default: true, auth: true, email: true })
 class OperationsController {
   constructor(
     @Inject(HEALTH) private readonly health: HealthChecks,

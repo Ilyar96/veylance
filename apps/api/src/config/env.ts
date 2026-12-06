@@ -36,6 +36,40 @@ const schema = z.object({
     .min(60)
     .max(31536000)
     .default(2592000),
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
+  CORS_ORIGINS: z
+    .string()
+    .default('')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((origin) => origin.trim())
+        .filter(Boolean),
+    )
+    .refine(
+      (origins) =>
+        origins.every((origin) => {
+          if (origin.includes('*') || !URL.canParse(origin)) return false;
+          const url = new URL(origin);
+          return (
+            ['http:', 'https:'].includes(url.protocol) && url.origin === origin
+          );
+        }),
+      'Must contain exact HTTP(S) origins without wildcards',
+    ),
+  SWAGGER_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  RATE_LIMIT_TTL_SECONDS: z.coerce.number().int().min(1).max(86400).default(60),
+  RATE_LIMIT_GLOBAL: z.coerce.number().int().min(1).max(100000).default(300),
+  RATE_LIMIT_AUTH_IP: z.coerce.number().int().min(1).max(100000).default(10),
+  RATE_LIMIT_LOGIN_EMAIL: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(100000)
+    .default(10),
 });
 
 export type Env = z.infer<typeof schema>;

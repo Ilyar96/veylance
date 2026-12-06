@@ -15,12 +15,23 @@ import {
   type OnModuleDestroy,
 } from '@nestjs/common';
 import {
+  ErrorResponseSchema,
   RegisterRequestSchema,
   LoginRequestSchema,
+  UserSchema,
   type LoginRequest,
   type RegisterRequest,
   type User,
 } from '@veylance/contracts';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiHeader,
+  ApiResponse,
+  ApiTags,
+  type SchemaObject,
+} from '@nestjs/swagger';
+import { z } from 'zod';
 import { createPrismaClient, Prisma, type PrismaClient } from '@veylance/db';
 import { inspect } from 'node:util';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -30,6 +41,7 @@ import {
   AccessTokens,
   CurrentUser,
 } from '../../common/access-token.js';
+import { AuthRateLimit, LoginRateLimit } from '../../common/rate-limit.js';
 import type { Env } from '../../config/env.js';
 import { PasswordService } from './password.service.js';
 import {
@@ -95,6 +107,30 @@ export class AuthService {
   }
 }
 
+function openApiObject(schema: z.ZodType, io: 'input' | 'output' = 'output') {
+  // Zod's generic JSON Schema type is wider than its OpenAPI 3.0 output.
+  return z.toJSONSchema(schema, { target: 'openapi-3.0', io }) as SchemaObject;
+}
+const errorSchema = openApiObject(ErrorResponseSchema);
+const userSchema = openApiObject(UserSchema);
+const credentialsSchema = openApiObject(LoginRequestSchema, 'input');
+const tokenSchema = {
+  type: 'object' as const,
+  required: ['accessToken'],
+  properties: { accessToken: { type: 'string' as const } },
+};
+
+@ApiTags('auth')
+@ApiResponse({
+  status: 400,
+  description: 'Invalid request',
+  schema: errorSchema,
+})
+@ApiResponse({
+  status: 429,
+  description: 'Rate limit exceeded; see Retry-After',
+  schema: errorSchema,
+})
 @Controller('auth')
 class AuthController {
   constructor(
@@ -104,11 +140,41 @@ class AuthController {
   ) {}
 
   @Post('register')
+  @AuthRateLimit()
+  @ApiBody({ schema: openApiObject(RegisterRequestSchema, 'input') })
+  @ApiResponse({
+    status: 201,
+    description: 'Registered user',
+    schema: userSchema,
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'User already exists',
+    schema: errorSchema,
+  })
   register(@Body() input: RegisterDto): Promise<User> {
     return this.auth.register(input);
   }
 
   @Post('login')
+  @AuthRateLimit()
+  @LoginRateLimit()
+  @ApiBody({ schema: credentialsSchema })
+  @ApiHeader({
+    name: 'X-Veylance-Request',
+    required: true,
+    schema: { type: 'string', default: '1' },
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Access token and refresh cookies',
+    schema: tokenSchema,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Invalid credentials',
+    schema: errorSchema,
+  })
   @HttpCode(200)
   async login(
     @Body() input: LoginDto,
@@ -122,6 +188,22 @@ class AuthController {
   }
 
   @Post('refresh')
+  @AuthRateLimit()
+  @ApiHeader({
+    name: 'X-Veylance-Request',
+    required: true,
+    schema: { type: 'string', default: '1' },
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Rotated access token and cookies',
+    schema: tokenSchema,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Invalid refresh token',
+    schema: errorSchema,
+  })
   @HttpCode(200)
   async refresh(
     @Req() req: IncomingMessage,
@@ -136,6 +218,12 @@ class AuthController {
   }
 
   @Post('logout')
+  @ApiHeader({
+    name: 'X-Veylance-Request',
+    required: true,
+    schema: { type: 'string', default: '1' },
+  })
+  @ApiResponse({ status: 204, description: 'Session revoked' })
   @HttpCode(204)
   async logout(
     @Req() req: IncomingMessage,
@@ -148,6 +236,13 @@ class AuthController {
   }
 
   @Post('logout-all')
+  @ApiBearerAuth()
+  @ApiHeader({
+    name: 'X-Veylance-Request',
+    required: true,
+    schema: { type: 'string', default: '1' },
+  })
+  @ApiResponse({ status: 204, description: 'All sessions revoked' })
   @HttpCode(204)
   @UseGuards(AccessTokenGuard)
   async logoutAll(
@@ -161,6 +256,13 @@ class AuthController {
   }
 
   @Get('me')
+  @ApiBearerAuth()
+  @ApiResponse({ status: 200, description: 'Current user', schema: userSchema })
+  @ApiResponse({
+    status: 401,
+    description: 'Invalid access token',
+    schema: errorSchema,
+  })
   @UseGuards(AccessTokenGuard)
   me(@CurrentUser() userId: string) {
     return this.sessions.me(userId);

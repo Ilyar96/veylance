@@ -36,6 +36,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
       status = 409;
       body.code = 'CONFLICT';
       body.message = 'Resource already exists';
+    } else if (
+      exception instanceof Error &&
+      'type' in exception &&
+      (exception.type === 'entity.too.large' ||
+        exception.type === 'entity.parse.failed')
+    ) {
+      status = exception.type === 'entity.too.large' ? 413 : 400;
+      body.code = `HTTP_${status}`;
+      body.message = STATUS_CODES[status] ?? 'HTTP error';
     } else if (exception instanceof HttpException) {
       status = exception.getStatus();
       body.code = `HTTP_${status}`;
