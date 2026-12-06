@@ -41,7 +41,7 @@ pnpm stack:up
 pnpm stack:down
 ```
 
-Запуск собирает образы, поднимает PostgreSQL, Redis и Mailpit, применяет миграции отдельным контейнером и ожидает готовности приложений. API и worker доступны только с локального хоста на портах `API_PORT` и `WORKER_PORT`. Проверить их можно запросами к `http://127.0.0.1:3000/health` и `http://127.0.0.1:3001/health`, подставив свои порты. `stack:down` сохраняет том базы. Для диагностики используйте `docker compose --project-directory . -f infra/compose/docker-compose.yml --profile infra --profile apps logs`; при ошибке миграции проверьте логи сервиса `migrate` и настройки `COMPOSE_DATABASE_URL`. При ответе 503 проверьте доступность PostgreSQL и Redis и оба адреса Compose.
+Запуск собирает образы, поднимает PostgreSQL, Redis и Mailpit, применяет миграции отдельным контейнером и ожидает готовности приложений. API и worker доступны только с локального хоста на портах `API_PORT` и `WORKER_PORT`. Проверить их можно запросами к `http://127.0.0.1:3000/health` и `http://127.0.0.1:3001/health`, подставив свои порты. Тестовая цель доступна контейнерам по `http://mock-target:3002`, но её порт не публикуется на хосте; маршруты описаны в [mock-target](services/mock-target.md). `stack:down` сохраняет том базы. Для диагностики используйте `docker compose --project-directory . -f infra/compose/docker-compose.yml --profile infra --profile apps logs`; при ошибке миграции проверьте логи сервиса `migrate` и настройки `COMPOSE_DATABASE_URL`. При ответе 503 проверьте доступность PostgreSQL и Redis и оба адреса Compose.
 
 Ошибка миграции `Connection url is empty` означает, что `COMPOSE_DATABASE_URL` отсутствует или пуст: добавьте его в `.env` согласно примеру и повторите запуск.
 
@@ -49,7 +49,7 @@ pnpm stack:down
 
 ## Приложения на хосте
 
-После запуска инфраструктуры и применения миграций выполните `pnpm dev`. API и worker запускаются одновременно; их порты задаются через `API_PORT` и `WORKER_PORT`. В каждом процессе доступны `/health` и `/metrics`, по умолчанию на `http://127.0.0.1:3000` и `http://127.0.0.1:3001`. Для собранных приложений используйте `pnpm build`, затем `pnpm --filter @veylance/api start` или `pnpm --filter @veylance/worker start`.
+После запуска инфраструктуры и применения миграций выполните `pnpm dev`. API, worker и mock-target запускаются одновременно; порты API и worker задаются через `API_PORT` и `WORKER_PORT`, mock-target слушает `127.0.0.1:3002`. В API и worker доступны `/health` и `/metrics`, по умолчанию на `http://127.0.0.1:3000` и `http://127.0.0.1:3001`. Для собранных приложений используйте `pnpm build`, затем `pnpm --filter @veylance/api start` или `pnpm --filter @veylance/worker start`.
 
 Переменные окружения процесса имеют приоритет над корневым `.env`. При ошибке валидации запуск прерывается со списком проблем. Если `/health` возвращает 503, проверьте состояние PostgreSQL и Redis и адреса `DATABASE_URL` и `REDIS_URL`. Подробности — в описаниях [API](services/api.md) и [worker](services/worker.md).
 

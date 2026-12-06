@@ -14,11 +14,11 @@
 - `pnpm db:generate`, `pnpm db:migrate`, `pnpm db:deploy` — генерация Prisma-клиента, создание и применение миграций в разработке, применение миграций без диалогов.
 - `pnpm auth:generate-key` — генерация приватного ES256-ключа и `kid` для локальной настройки; вывод содержит секрет.
 
-На Windows при ограничениях политики PowerShell используйте `pnpm.cmd` вместо `pnpm`. Unit-тесты есть в `packages/contracts`, `packages/observability`, `apps/api` и `apps/worker`.
+На Windows при ограничениях политики PowerShell используйте `pnpm.cmd` вместо `pnpm`. Тесты есть в `packages/contracts`, `packages/observability`, `apps/api`, `apps/worker` и `apps/mock-target`.
 
 ## Структура
 
-Если доступен локальный план `temp/docs/PLAN.md`, подробная целевая структура описана в разделе 3. Каталог `temp/` игнорируется Git и может отсутствовать в другой копии репозитория. Существуют пакеты `packages/config`, `packages/db`, `packages/contracts`, `packages/observability` и приложения `apps/api`, `apps/worker`; инфраструктура находится в `infra/compose`:
+Если доступен локальный план `temp/docs/PLAN.md`, подробная целевая структура описана в разделе 3. Каталог `temp/` игнорируется Git и может отсутствовать в другой копии репозитория. Существуют пакеты `packages/config`, `packages/db`, `packages/contracts`, `packages/observability` и приложения `apps/api`, `apps/worker`, `apps/mock-target`; инфраструктура находится в `infra/compose`:
 
 - `apps/api`, `apps/worker`, `apps/web`, `apps/mock-target` — приложения и тестовая цель.
 - `packages/contracts`, `packages/db`, `packages/observability`, `packages/config` — контракты, база, наблюдаемость и общие конфигурации.

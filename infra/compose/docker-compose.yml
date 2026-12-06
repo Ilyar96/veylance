@@ -115,5 +115,11 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  mock-target:
+    profiles: [apps]
+    build:
+      context: .
+      dockerfile: apps/mock-target/Dockerfile
+
 volumes:
   postgres_data:

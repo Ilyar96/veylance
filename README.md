@@ -6,7 +6,7 @@ Veylance — проект платформы мониторинга сайтов
 
 Из корня репозитория доступны `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm test` и `pnpm format:check`; отдельная команда `pnpm test:e2e` требует работающего Docker. На Windows при ограничениях PowerShell используйте `pnpm.cmd`.
 
-Для запуска скопируйте `.env.example` в `.env`, выполните `pnpm auth:generate-key` и внесите выведенные значения ключа и идентификатора в `.env`. Не публикуйте приватный ключ. Затем выполните `pnpm stack:up`. Миграции применяются автоматически; API доступен на порту 3000, worker — на 3001. Swagger UI на `/docs` включается через `SWAGGER_ENABLED=true`. Остановка — `pnpm stack:down`. Для запуска приложений на хосте используйте `pnpm infra:up`, `pnpm db:migrate` и `pnpm dev`. Подробнее о настройке и сбросе данных — в [руководстве по эксплуатации](docs/RUNBOOK.md).
+Для запуска скопируйте `.env.example` в `.env`, выполните `pnpm auth:generate-key` и внесите выведенные значения ключа и идентификатора в `.env`. Не публикуйте приватный ключ. Затем выполните `pnpm stack:up`. Миграции применяются автоматически; API доступен на порту 3000, worker — на 3001, тестовая цель доступна только внутри сети Compose. Swagger UI на `/docs` включается через `SWAGGER_ENABLED=true`. Остановка — `pnpm stack:down`. Для запуска приложений на хосте используйте `pnpm infra:up`, `pnpm db:migrate` и `pnpm dev`. Подробнее о настройке и сбросе данных — в [руководстве по эксплуатации](docs/RUNBOOK.md).
 
 ## Документация
 
@@ -14,3 +14,4 @@ Veylance — проект платформы мониторинга сайтов
 - [API](docs/API.md), [модель данных](docs/DATA-MODEL.md) и [события](docs/EVENTS.md).
 - [Запуск и эксплуатация](docs/RUNBOOK.md), [наблюдаемость](docs/OBSERVABILITY.md) и [безопасность](docs/SECURITY.md).
 - [Тестирование](docs/TESTING.md) и [правила интерфейса](docs/UI-GUIDELINES.md).
+- [Тестовая HTTP-цель](docs/services/mock-target.md).

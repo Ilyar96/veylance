@@ -1,0 +1,26 @@
+{
+  "name": "@veylance/mock-target",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": "./dist/server.js",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/main.js",
+    "lint": "eslint --flag v10_config_lookup_from_file .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@veylance/config": "workspace:*",
+    "eslint": "^9.39.5",
+    "tsx": "^4.21.0",
+    "typescript": "~6.0.0",
+    "vitest": "^5.1.2"
+  }
+}
