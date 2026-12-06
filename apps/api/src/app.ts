@@ -16,6 +16,7 @@ import { AccessTokenModule } from './common/access-token.js';
 import { ZodValidationPipe } from './common/zod-validation.pipe.js';
 import { RateLimitGuard, rateLimitOptions } from './common/rate-limit.js';
 import { configureHttpSecurity } from './common/http-security.js';
+import { EventBusModule } from './common/event-publisher.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { OperationsModule } from './modules/operations/operations.module.js';
 import { ProjectsModule } from './modules/projects/projects.module.js';
@@ -26,6 +27,7 @@ export async function createApp(
 ): Promise<NestExpressApplication> {
   @Module({
     imports: [
+      EventBusModule,
       AccessTokenModule.configure(env),
       OperationsModule.configure(env, logger),
       AuthModule.configure(env, logger),

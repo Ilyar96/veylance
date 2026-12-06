@@ -14,6 +14,9 @@ import {
   ErrorResponseSchema,
   UserSchema,
   createCursorPageSchema,
+  EVENT_NAMES,
+  MonitorEventSchema,
+  type MonitorEvent,
 } from '@veylance/contracts';
 import { createLogger } from '@veylance/observability';
 import { Redis } from 'ioredis';
@@ -24,6 +27,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createApp } from '../src/app.js';
 import { parseEnv } from '../src/config/env.js';
+import { InProcessEventBus } from '../src/common/event-publisher.js';
 
 const credentials = {
   email: 'user@example.com',
@@ -50,6 +54,7 @@ describe('Auth with PostgreSQL and Redis', () => {
   let db: PrismaClient | undefined;
   let redis: Redis | undefined;
   let url: string;
+  const events: MonitorEvent[] = [];
 
   beforeAll(async () => {
     postgres = await new PostgreSqlContainer(
@@ -98,6 +103,7 @@ describe('Auth with PostgreSQL and Redis', () => {
     db = createPrismaClient({ connectionString: databaseUrl });
     redis = new Redis(redisUrl);
     app = await createApp(env, createLogger('silent'));
+    app.get(InProcessEventBus).subscribe((event) => events.push(event));
     await app.listen(0, '127.0.0.1');
     const address = app.getHttpServer().address();
     if (address === null || typeof address === 'string')
@@ -110,6 +116,7 @@ describe('Auth with PostgreSQL and Redis', () => {
     await db.project.deleteMany();
     await db.user.deleteMany();
     await redis.flushdb();
+    events.length = 0;
   });
 
   afterAll(async () => {
@@ -315,7 +322,7 @@ describe('Auth with PostgreSQL and Redis', () => {
   });
 
   it('enforces monitor ownership, validation, status and concurrent user limits', async () => {
-    await register();
+    const ownerId = await register();
     const token = tokenSchema.parse((await login()).body).accessToken;
     const otherCredentials = { ...credentials, email: 'other@example.com' };
     await request(url)
@@ -373,10 +380,17 @@ describe('Auth with PostgreSQL and Redis', () => {
         await request(url)
           .post(path)
           .auth(token, { type: 'bearer' })
+          .set('x-correlation-id', 'monitor-create-test')
           .send(input)
           .expect(201)
       ).body,
     );
+    const createdEvent = MonitorEventSchema.parse(events[0]);
+    expect(createdEvent).toMatchObject({
+      type: EVENT_NAMES.MONITOR_CREATED,
+      correlationId: 'monitor-create-test',
+      payload: { ownerId, monitor: first },
+    });
     const parallel = await Promise.all(
       [0, 1].map(() =>
         request(url).post(path).auth(token, { type: 'bearer' }).send(input),
@@ -492,6 +506,16 @@ describe('Auth with PostgreSQL and Redis', () => {
       .auth(token, { type: 'bearer' })
       .expect(200);
     expect(MonitorSchema.parse(resumed.body).enabled).toBe(true);
+    const beforeDelete = events.length;
+    await request(url)
+      .delete(`/api/monitors/${first.id}`)
+      .auth(other, { type: 'bearer' })
+      .expect(404);
+    expect(events).toHaveLength(beforeDelete);
+    await request(url)
+      .delete(`/api/monitors/${first.id}`)
+      .auth(token, { type: 'bearer' })
+      .expect(204);
     await request(url)
       .delete(`/api/projects/${project.id}`)
       .auth(token, { type: 'bearer' })
@@ -500,5 +524,104 @@ describe('Auth with PostgreSQL and Redis', () => {
       .get(`/api/monitors/${first.id}`)
       .auth(token, { type: 'bearer' })
       .expect(404);
+    const parsedEvents = events.map((event) => MonitorEventSchema.parse(event));
+    expect(parsedEvents.map((event) => event.type)).toEqual([
+      EVENT_NAMES.MONITOR_CREATED,
+      EVENT_NAMES.MONITOR_CREATED,
+      EVENT_NAMES.MONITOR_UPDATED,
+      EVENT_NAMES.MONITOR_UPDATED,
+      EVENT_NAMES.MONITOR_UPDATED,
+      EVENT_NAMES.MONITOR_DELETED,
+      EVENT_NAMES.MONITOR_DELETED,
+    ]);
+    expect(parsedEvents[2]).toMatchObject({
+      payload: {
+        monitor: {
+          id: first.id,
+          name: 'Updated',
+          intervalSeconds: 60,
+          enabled: true,
+          headers: input.headers,
+        },
+      },
+    });
+    expect(parsedEvents[3]).toMatchObject({
+      payload: { monitor: { id: first.id, enabled: false } },
+    });
+    expect(parsedEvents[4]).toMatchObject({
+      payload: { monitor: { id: first.id, enabled: true } },
+    });
+    expect(new Set(parsedEvents.map((event) => event.eventId)).size).toBe(
+      parsedEvents.length,
+    );
+    expect(parsedEvents[5]).toMatchObject({
+      payload: { monitorId: first.id, projectId: project.id },
+    });
+    expect(parsedEvents[6]).toMatchObject({
+      payload: {
+        monitorId:
+          secondPage.items[0]?.id === first.id
+            ? firstPage.items[0]?.id
+            : secondPage.items[0]?.id,
+        projectId: project.id,
+      },
+    });
+  });
+
+  it('publishes a deletion for every monitor when a project is deleted', async () => {
+    const ownerId = await register();
+    const token = tokenSchema.parse((await login()).body).accessToken;
+    const project = ProjectSchema.parse(
+      (
+        await request(url)
+          .post('/api/projects')
+          .auth(token, { type: 'bearer' })
+          .send({ name: 'Cascade' })
+          .expect(201)
+      ).body,
+    );
+    const ids: string[] = [];
+    for (const name of ['First', 'Second']) {
+      const response = await request(url)
+        .post(`/api/projects/${project.id}/monitors`)
+        .auth(token, { type: 'bearer' })
+        .send({
+          name,
+          url: 'https://example.com',
+          method: 'GET',
+          intervalSeconds: 30,
+          timeoutSeconds: 10,
+          expectedStatusCodes: [200],
+          headers: {},
+          body: null,
+          keyword: null,
+        })
+        .expect(201);
+      ids.push(MonitorSchema.parse(response.body).id);
+    }
+    events.length = 0;
+    await request(url)
+      .delete(`/api/projects/${project.id}`)
+      .auth(token, { type: 'bearer' })
+      .set('x-correlation-id', 'cascade-request')
+      .expect(204);
+    const deleted = events.map((event) => MonitorEventSchema.parse(event));
+    expect(deleted).toHaveLength(2);
+    expect(
+      deleted
+        .map((event) => event.payload)
+        .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+    ).toEqual(
+      ids
+        .map((monitorId) => ({ ownerId, projectId: project.id, monitorId }))
+        .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+    );
+    expect(
+      deleted.every(
+        (event) =>
+          event.type === EVENT_NAMES.MONITOR_DELETED &&
+          event.correlationId === 'cascade-request',
+      ),
+    ).toBe(true);
   });
 });

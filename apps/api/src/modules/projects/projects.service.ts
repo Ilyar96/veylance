@@ -1,4 +1,5 @@
 import { Inject, NotFoundException } from '@nestjs/common';
+import { EVENT_NAMES } from '@veylance/contracts';
 import type {
   CursorPage,
   CursorPaginationQuery,
@@ -8,6 +9,11 @@ import type {
 } from '@veylance/contracts';
 import type { PrismaClient } from '@veylance/db';
 import { cursorPage, decodeCursor } from '../../common/cursor-pagination.js';
+import {
+  EVENT_PUBLISHER,
+  eventEnvelope,
+  type EventPublisher,
+} from '../../common/event-publisher.js';
 
 export const PROJECTS_DB = Symbol('PROJECTS_DB');
 
@@ -32,7 +38,10 @@ const select = {
 } as const;
 
 export class ProjectsService {
-  constructor(@Inject(PROJECTS_DB) private readonly db: PrismaClient) {}
+  constructor(
+    @Inject(PROJECTS_DB) private readonly db: PrismaClient,
+    @Inject(EVENT_PUBLISHER) private readonly events: EventPublisher,
+  ) {}
 
   async create(ownerId: string, input: CreateProjectRequest): Promise<Project> {
     return present(
@@ -90,7 +99,23 @@ export class ProjectsService {
   }
 
   async delete(ownerId: string, id: string): Promise<void> {
-    const result = await this.db.project.deleteMany({ where: { ownerId, id } });
-    if (!result.count) throw new NotFoundException();
+    const monitorIds = await this.db.$transaction(async (tx) => {
+      const projects = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM projects.projects WHERE id = ${id}::uuid AND owner_id = ${ownerId}::uuid FOR UPDATE
+      `;
+      if (!projects.length) throw new NotFoundException();
+      const monitors = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM projects.monitors WHERE project_id = ${id}::uuid FOR UPDATE
+      `;
+      await tx.project.delete({ where: { id } });
+      return monitors.map((monitor) => monitor.id);
+    });
+    for (const monitorId of monitorIds) {
+      await this.events.publish({
+        ...eventEnvelope(),
+        type: EVENT_NAMES.MONITOR_DELETED,
+        payload: { ownerId, projectId: id, monitorId },
+      });
+    }
   }
 }

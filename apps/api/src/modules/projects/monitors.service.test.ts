@@ -22,7 +22,34 @@ const row = {
 };
 
 describe('MonitorsService', () => {
+  it('does not publish when the transaction fails to commit', async () => {
+    const events = { publish: vi.fn() };
+    const db = {
+      $transaction: vi.fn().mockRejectedValue(new Error('commit failed')),
+    };
+    const service = new MonitorsService(
+      db as unknown as PrismaClient,
+      1,
+      events,
+    );
+    await expect(
+      service.create('owner', row.projectId, {
+        name: row.name,
+        url: row.url,
+        method: 'GET',
+        intervalSeconds: 30,
+        timeoutSeconds: 10,
+        expectedStatusCodes: [200],
+        headers: {},
+        body: null,
+        keyword: null,
+      }),
+    ).rejects.toThrow('commit failed');
+    expect(events.publish).not.toHaveBeenCalled();
+  });
+
   it('rejects creation at the owner limit within a locked transaction', async () => {
+    const events = { publish: vi.fn() };
     const tx = {
       $executeRaw: vi.fn().mockResolvedValue(0),
       project: { findFirst: vi.fn().mockResolvedValue({ id: row.projectId }) },
@@ -33,7 +60,11 @@ describe('MonitorsService', () => {
         callback(tx),
       ),
     };
-    const service = new MonitorsService(db as unknown as PrismaClient, 1);
+    const service = new MonitorsService(
+      db as unknown as PrismaClient,
+      1,
+      events,
+    );
     await expect(
       service.create('owner', row.projectId, {
         name: row.name,
@@ -52,9 +83,11 @@ describe('MonitorsService', () => {
       where: { project: { ownerId: 'owner' } },
     });
     expect(tx.monitor.create).not.toHaveBeenCalled();
+    expect(events.publish).not.toHaveBeenCalled();
   });
 
   it('sets pause/resume only when needed and does not expose another owner', async () => {
+    const events = { publish: vi.fn() };
     const monitor = {
       updateManyAndReturn: vi
         .fn()
@@ -70,6 +103,7 @@ describe('MonitorsService', () => {
     const service = new MonitorsService(
       { monitor } as unknown as PrismaClient,
       2,
+      events,
     );
     expect((await service.setEnabled('owner', row.id, false)).enabled).toBe(
       false,
@@ -87,5 +121,6 @@ describe('MonitorsService', () => {
       where: { id: row.id, project: { ownerId: 'owner' }, enabled: true },
       data: { enabled: false },
     });
+    expect(events.publish).toHaveBeenCalledTimes(2);
   });
 });

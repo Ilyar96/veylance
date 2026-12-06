@@ -9,10 +9,17 @@ describe('ProjectsService', () => {
     const project = {
       findFirst: vi.fn().mockResolvedValue(null),
       updateManyAndReturn: vi.fn().mockResolvedValue([]),
-      deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
       findMany: vi.fn().mockResolvedValue([]),
     };
-    const service = new ProjectsService({ project } as unknown as PrismaClient);
+    const tx = { $queryRaw: vi.fn().mockResolvedValue([]) };
+    const db = {
+      project,
+      $transaction: vi.fn((callback: (client: typeof tx) => unknown) =>
+        callback(tx),
+      ),
+    };
+    const events = { publish: vi.fn() };
+    const service = new ProjectsService(db as unknown as PrismaClient, events);
     await expect(service.get('owner', 'id')).rejects.toThrow(NotFoundException);
     await expect(
       service.update('owner', 'id', { name: 'new' }),
@@ -27,9 +34,8 @@ describe('ProjectsService', () => {
     expect(project.updateManyAndReturn).toHaveBeenCalledWith(
       expect.objectContaining({ where: { ownerId: 'owner', id: 'id' } }),
     );
-    expect(project.deleteMany).toHaveBeenCalledWith({
-      where: { ownerId: 'owner', id: 'id' },
-    });
+    expect(tx.$queryRaw).toHaveBeenCalledOnce();
+    expect(events.publish).not.toHaveBeenCalled();
     expect(project.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { ownerId: 'owner' }, take: 21 }),
     );

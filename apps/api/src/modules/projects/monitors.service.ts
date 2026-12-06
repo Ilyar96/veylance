@@ -2,6 +2,7 @@ import { HttpException, Inject, NotFoundException } from '@nestjs/common';
 import {
   CreateMonitorRequestSchema,
   MonitorSchema,
+  EVENT_NAMES,
   type CreateMonitorRequest,
   type CursorPage,
   type Monitor,
@@ -11,6 +12,11 @@ import {
 import type { Prisma, PrismaClient } from '@veylance/db';
 import { cursorPage, decodeCursor } from '../../common/cursor-pagination.js';
 import { ValidationException } from '../../common/zod-validation.pipe.js';
+import {
+  EVENT_PUBLISHER,
+  eventEnvelope,
+  type EventPublisher,
+} from '../../common/event-publisher.js';
 import { PROJECTS_DB } from './projects.service.js';
 
 export const MONITOR_LIMIT = Symbol('MONITOR_LIMIT');
@@ -42,6 +48,7 @@ export class MonitorsService {
   constructor(
     @Inject(PROJECTS_DB) private readonly db: PrismaClient,
     @Inject(MONITOR_LIMIT) private readonly limit: number,
+    @Inject(EVENT_PUBLISHER) private readonly events: EventPublisher,
   ) {}
 
   async create(
@@ -49,7 +56,7 @@ export class MonitorsService {
     projectId: string,
     input: CreateMonitorRequest,
   ): Promise<Monitor> {
-    return this.db.$transaction(async (tx) => {
+    const monitor = await this.db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${ownerId}, 0))`;
       const project = await tx.project.findFirst({
         where: { id: projectId, ownerId },
@@ -67,6 +74,12 @@ export class MonitorsService {
         await tx.monitor.create({ data: { ...input, projectId } }),
       );
     });
+    await this.events.publish({
+      ...eventEnvelope(),
+      type: EVENT_NAMES.MONITOR_CREATED,
+      payload: { ownerId, monitor },
+    });
+    return monitor;
   }
 
   async list(
@@ -112,7 +125,7 @@ export class MonitorsService {
     id: string,
     input: UpdateMonitorRequest,
   ): Promise<Monitor> {
-    return this.db.$transaction(async (tx) => {
+    const monitor = await this.db.$transaction(async (tx) => {
       const locked = await tx.$queryRaw<{ id: string }[]>`
         SELECT m.id FROM projects.monitors m
         JOIN projects.projects p ON p.id = m.project_id
@@ -149,6 +162,12 @@ export class MonitorsService {
       if (!updated) throw new NotFoundException();
       return present(updated);
     });
+    await this.events.publish({
+      ...eventEnvelope(),
+      type: EVENT_NAMES.MONITOR_UPDATED,
+      payload: { ownerId, monitor },
+    });
+    return monitor;
   }
 
   async setEnabled(
@@ -160,14 +179,30 @@ export class MonitorsService {
       where: { id, project: { ownerId }, enabled: !enabled },
       data: { enabled },
     });
-    if (row) return present(row);
+    if (row) {
+      const monitor = present(row);
+      await this.events.publish({
+        ...eventEnvelope(),
+        type: EVENT_NAMES.MONITOR_UPDATED,
+        payload: { ownerId, monitor },
+      });
+      return monitor;
+    }
     return this.get(ownerId, id);
   }
 
   async delete(ownerId: string, id: string): Promise<void> {
-    const result = await this.db.monitor.deleteMany({
-      where: { id, project: { ownerId } },
+    const rows = await this.db.$queryRaw<{ projectId: string }[]>`
+      DELETE FROM projects.monitors m USING projects.projects p
+      WHERE m.id = ${id}::uuid AND m.project_id = p.id AND p.owner_id = ${ownerId}::uuid
+      RETURNING m.project_id AS "projectId"
+    `;
+    const row = rows[0];
+    if (!row) throw new NotFoundException();
+    await this.events.publish({
+      ...eventEnvelope(),
+      type: EVENT_NAMES.MONITOR_DELETED,
+      payload: { ownerId, projectId: row.projectId, monitorId: id },
     });
-    if (!result.count) throw new NotFoundException();
   }
 }
