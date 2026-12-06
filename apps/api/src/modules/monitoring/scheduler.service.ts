@@ -10,10 +10,12 @@ import {
   type CheckJob,
   type MonitorEvent,
 } from '@veylance/contracts';
+import type { PrismaClient } from '@veylance/db';
 import type { Queue } from 'bullmq';
 import { InProcessEventBus } from '../../common/event-publisher.js';
 
 export const CHECKS_QUEUE = Symbol('CHECKS_QUEUE');
+export const MONITORING_DB = Symbol('MONITORING_DB');
 
 @Injectable()
 export class SchedulerService implements OnModuleInit, OnModuleDestroy {
@@ -26,6 +28,7 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
       'upsertJobScheduler' | 'removeJobScheduler'
     >,
     @Inject(InProcessEventBus) private readonly events: InProcessEventBus,
+    @Inject(MONITORING_DB) private readonly db: PrismaClient,
   ) {}
 
   onModuleInit(): void {
@@ -38,7 +41,17 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
 
   async handle(event: MonitorEvent): Promise<void> {
     if (event.type === EVENT_NAMES.MONITOR_DELETED) {
-      await this.queue.removeJobScheduler(event.payload.monitorId);
+      const monitorId = event.payload.monitorId;
+      await this.db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${monitorId}, 1))`;
+        await tx.deletedMonitor.upsert({
+          where: { monitorId },
+          create: { monitorId },
+          update: {},
+        });
+        await tx.monitorState.deleteMany({ where: { monitorId } });
+      });
+      await this.queue.removeJobScheduler(monitorId);
       return;
     }
     const { monitor, ownerId } = event.payload;
@@ -58,7 +71,12 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
           correlationId: event.correlationId,
           isRecheck: false,
         },
-        opts: { removeOnComplete: 100, removeOnFail: 100 },
+        opts: {
+          attempts: 5,
+          backoff: { type: 'exponential', delay: 1000 },
+          removeOnComplete: 100,
+          removeOnFail: 100,
+        },
       },
     );
   }

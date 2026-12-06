@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EVENT_NAMES, type MonitorEvent } from '@veylance/contracts';
+import type { PrismaClient } from '@veylance/db';
 import { InProcessEventBus } from '../../common/event-publisher.js';
 import { SchedulerService } from './scheduler.service.js';
 
@@ -34,7 +35,19 @@ describe('monitor scheduling', () => {
       removeJobScheduler: vi.fn().mockResolvedValue(true),
     };
     const bus = new InProcessEventBus();
-    const service = new SchedulerService(queue, bus);
+    const tx = {
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      deletedMonitor: { upsert: vi.fn().mockResolvedValue({}) },
+      monitorState: { deleteMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    };
+    const db = {
+      $transaction: (fn: (value: typeof tx) => Promise<void>) => fn(tx),
+    };
+    const service = new SchedulerService(
+      queue,
+      bus,
+      db as unknown as PrismaClient,
+    );
     service.onModuleInit();
     const event: MonitorEvent = {
       ...envelope,
@@ -56,7 +69,12 @@ describe('monitor scheduling', () => {
           correlationId: 'request-id',
           isRecheck: false,
         },
-        opts: { removeOnComplete: 100, removeOnFail: 100 },
+        opts: {
+          attempts: 5,
+          backoff: { type: 'exponential', delay: 1000 },
+          removeOnComplete: 100,
+          removeOnFail: 100,
+        },
       },
     );
     await bus.publish({
@@ -76,7 +94,12 @@ describe('monitor scheduling', () => {
           correlationId: 'request-id',
           isRecheck: false,
         },
-        opts: { removeOnComplete: 100, removeOnFail: 100 },
+        opts: {
+          attempts: 5,
+          backoff: { type: 'exponential', delay: 1000 },
+          removeOnComplete: 100,
+          removeOnFail: 100,
+        },
       },
     );
     await bus.publish({
@@ -93,6 +116,9 @@ describe('monitor scheduling', () => {
       payload: { ownerId: id, projectId: id, monitorId: id },
     });
     expect(queue.removeJobScheduler).toHaveBeenCalledTimes(2);
+    expect(tx.monitorState.deleteMany).toHaveBeenCalledWith({
+      where: { monitorId: id },
+    });
     service.onModuleDestroy();
     await bus.publish(event);
     expect(queue.upsertJobScheduler).toHaveBeenCalledTimes(4);
@@ -106,7 +132,12 @@ describe('monitor scheduling', () => {
       removeJobScheduler: vi.fn().mockResolvedValue(true),
     };
     const bus = new InProcessEventBus();
-    new SchedulerService(queue, bus).onModuleInit();
+    const db = { monitorState: { deleteMany: vi.fn() } };
+    new SchedulerService(
+      queue,
+      bus,
+      db as unknown as PrismaClient,
+    ).onModuleInit();
     await expect(
       bus.publish({
         ...envelope,

@@ -22,6 +22,13 @@ const schema = z
         'Must be a Redis URL',
       ),
     WORKER_PORT: z.coerce.number().int().min(1).max(65535).default(3001),
+    CHECK_CONCURRENCY: z.coerce.number().int().positive().default(10),
+    CHECK_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(100),
+    CHECK_RATE_LIMIT_DURATION_MS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(1000),
     CHECK_DEGRADED_THRESHOLD_MS: z.coerce
       .number()
       .int()

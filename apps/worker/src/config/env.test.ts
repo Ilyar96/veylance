@@ -34,6 +34,24 @@ describe('worker environment', () => {
       parseEnv({ ...base, CHECK_DEGRADED_THRESHOLD_MS: '0' }),
     ).toThrow(/CHECK_DEGRADED_THRESHOLD_MS/);
   });
+  it('validates concurrency and the global rate limit', () => {
+    const base = {
+      DATABASE_URL: 'postgresql://localhost/db',
+      REDIS_URL: 'redis://localhost',
+    };
+    expect(parseEnv(base)).toMatchObject({
+      CHECK_CONCURRENCY: 10,
+      CHECK_RATE_LIMIT_MAX: 100,
+      CHECK_RATE_LIMIT_DURATION_MS: 1000,
+    });
+    for (const key of [
+      'CHECK_CONCURRENCY',
+      'CHECK_RATE_LIMIT_MAX',
+      'CHECK_RATE_LIMIT_DURATION_MS',
+    ]) {
+      expect(() => parseEnv({ ...base, [key]: '0' })).toThrow(key);
+    }
+  });
   it('accepts normalized exact exceptions only outside production', () => {
     const base = {
       DATABASE_URL: 'postgresql://localhost/db',

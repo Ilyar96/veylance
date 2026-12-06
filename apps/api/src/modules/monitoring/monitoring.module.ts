@@ -5,6 +5,7 @@ import {
   type OnModuleDestroy,
 } from '@nestjs/common';
 import { QUEUE_NAMES, type CheckJob } from '@veylance/contracts';
+import { createPrismaClient, type PrismaClient } from '@veylance/db';
 import {
   createLogger,
   createQueueConnection,
@@ -13,7 +14,11 @@ import {
 import { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
 import type { Env } from '../../config/env.js';
-import { CHECKS_QUEUE, SchedulerService } from './scheduler.service.js';
+import {
+  CHECKS_QUEUE,
+  MONITORING_DB,
+  SchedulerService,
+} from './scheduler.service.js';
 
 const CHECKS_CONNECTION = Symbol('CHECKS_CONNECTION');
 
@@ -21,11 +26,13 @@ class QueueCleanup implements OnModuleDestroy {
   constructor(
     @Inject(CHECKS_QUEUE) private readonly queue: Queue<CheckJob>,
     @Inject(CHECKS_CONNECTION) private readonly connection: Redis,
+    @Inject(MONITORING_DB) private readonly db: PrismaClient,
   ) {}
 
   async onModuleDestroy(): Promise<void> {
     await this.queue.close();
     this.connection.disconnect();
+    await this.db.$disconnect();
   }
 }
 
@@ -48,6 +55,10 @@ export class MonitoringModule {
       providers: [
         { provide: CHECKS_QUEUE, useValue: queue },
         { provide: CHECKS_CONNECTION, useValue: connection },
+        {
+          provide: MONITORING_DB,
+          useValue: createPrismaClient({ connectionString: env.DATABASE_URL }),
+        },
         SchedulerService,
         QueueCleanup,
       ],

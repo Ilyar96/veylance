@@ -12,12 +12,14 @@
     "start": "node dist/main.js",
     "lint": "eslint --flag v10_config_lookup_from_file .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "vitest run --config vitest.e2e.config.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.1.0",
     "@nestjs/core": "^11.1.0",
     "@veylance/contracts": "workspace:^",
+    "@veylance/db": "workspace:*",
     "@veylance/observability": "workspace:*",
     "bullmq": "^6.7.12",
     "dotenv": "^18.0.10",
@@ -26,9 +28,11 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@testcontainers/postgresql": "^11.11.0",
     "@types/node": "^24.0.0",
     "@veylance/config": "workspace:*",
     "eslint": "^9.39.5",
+    "testcontainers": "^11.11.0",
     "tsx": "^4.21.0",
     "typescript": "~6.0.0",
     "vitest": "^5.1.2"

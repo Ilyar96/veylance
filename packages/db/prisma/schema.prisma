@@ -78,3 +78,41 @@ model Monitor {
   @@map("monitors")
   @@schema("projects")
 }
+
+model CheckResult {
+  monitorId  String   @map("monitor_id") @db.Uuid
+  checkedAt  DateTime @map("checked_at") @db.Timestamptz(3)
+  status     String
+  reason     String?
+  statusCode Int?     @map("status_code")
+  dnsMs      Float    @map("dns_ms")
+  tcpMs      Float?   @map("tcp_ms")
+  tlsMs      Float?   @map("tls_ms")
+  ttfbMs     Float?   @map("ttfb_ms")
+  totalMs    Float    @map("total_ms")
+  error      String?
+
+  @@id([monitorId, checkedAt])
+  @@map("check_results")
+  @@schema("monitoring")
+}
+
+model MonitorState {
+  monitorId String   @id @map("monitor_id") @db.Uuid
+  projectId String   @map("project_id") @db.Uuid
+  ownerId   String   @map("owner_id") @db.Uuid
+  status    String
+  checkedAt DateTime @map("checked_at") @db.Timestamptz(3)
+  duration  Float
+
+  @@index([ownerId, projectId])
+  @@map("monitor_state")
+  @@schema("monitoring")
+}
+
+model DeletedMonitor {
+  monitorId String @id @map("monitor_id") @db.Uuid
+
+  @@map("deleted_monitors")
+  @@schema("monitoring")
+}
