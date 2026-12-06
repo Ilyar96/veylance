@@ -1,6 +1,12 @@
 # API
 
-Регистрация доступна через `POST /api/auth/register`: запрос содержит `email` и `password`, успешный ответ (201) — `id`, `email`, `createdAt`, `updatedAt`, без пароля и его хэша. Вход и Swagger пока не реализованы. Служебные `/health` и `/metrics` доступны без префикса. Общие контракты ответов определены в пакете `@veylance/contracts` на zod.
+Регистрация доступна через `POST /api/auth/register`: запрос содержит `email` и `password`, успешный ответ (201) — `id`, `email`, `createdAt`, `updatedAt`, без пароля и его хэша. Swagger пока не реализован. Служебные `/health` и `/metrics` доступны без префикса. Общие контракты определены в пакете `@veylance/contracts` на zod.
+
+## Сессия
+
+`POST /api/auth/login` принимает `email` и `password`, устанавливает две cookie и возвращает 200 с телом `{ "accessToken": "..." }`. Неизвестный email и неверный пароль возвращают одинаковую ошибку 401. `POST /api/auth/refresh` использует refresh-cookie, ротирует её и возвращает новый access-токен в том же формате. `POST /api/auth/logout` отзывает семейство текущей cookie; `POST /api/auth/logout-all` требует access-токен и отзывает все семейства пользователя. Оба возвращают 204 и очищают cookie.
+
+Для всех четырёх POST-запросов обязателен заголовок `X-Veylance-Request: 1`. `GET /api/auth/me` требует `Authorization: Bearer <accessToken>` и возвращает пользователя в том же формате, что регистрация. Отсутствующий, неверный или истёкший токен возвращает 401 в общем формате ошибки. Публичный ключ для проверки access-токена доступен в `GET /.well-known/jwks.json`. Безопасность cookie и ограничения отзыва описаны в [SECURITY.md](SECURITY.md).
 
 ## Базовые типы
 

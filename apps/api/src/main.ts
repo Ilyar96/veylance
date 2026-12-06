@@ -8,6 +8,7 @@ import {
 } from '@veylance/observability';
 import { loadEnv } from './config/env.js';
 import { AllExceptionsFilter } from './common/all-exceptions.filter.js';
+import { AccessTokenModule } from './common/access-token.js';
 import { ZodValidationPipe } from './common/zod-validation.pipe.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { OperationsModule } from './modules/operations/operations.module.js';
@@ -17,8 +18,9 @@ async function bootstrap(): Promise<void> {
   const logger = createLogger(env.LOG_LEVEL);
   @Module({
     imports: [
+      AccessTokenModule.configure(env),
       OperationsModule.configure(env, logger),
-      AuthModule.configure(env),
+      AuthModule.configure(env, logger),
     ],
   })
   class AppModule {}

@@ -2,11 +2,11 @@
 
 Veylance — проект платформы мониторинга сайтов и API: проверки по расписанию, показатели доступности и задержки, SSL, инциденты и уведомления.
 
-Репозиторий использует Node.js 24, pnpm workspaces и Turborepo с общими конфигурациями TypeScript, ESLint и Prettier. Docker Compose предоставляет PostgreSQL с TimescaleDB, Redis и Mailpit для локальной разработки. Пакеты содержат Prisma-клиент, общие контракты и средства наблюдаемости. API поддерживает регистрацию пользователя; вход и токены пока не реализованы.
+Репозиторий использует Node.js 24, pnpm workspaces и Turborepo с общими конфигурациями TypeScript, ESLint и Prettier. Docker Compose предоставляет PostgreSQL с TimescaleDB, Redis и Mailpit для локальной разработки. Пакеты содержат Prisma-клиент, общие контракты и средства наблюдаемости. API поддерживает регистрацию, вход и управление сессиями.
 
 Из корня репозитория доступны `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm test` и `pnpm format:check`; на Windows при ограничениях PowerShell используйте `pnpm.cmd`.
 
-Для запуска скопируйте `.env.example` в `.env` и выполните `pnpm stack:up`. Миграции применяются автоматически; API доступен на порту 3000, worker — на 3001. Остановка — `pnpm stack:down`. Для запуска приложений на хосте используйте `pnpm infra:up`, `pnpm db:migrate` и `pnpm dev`. Подробнее о настройке и сбросе данных — в [руководстве по эксплуатации](docs/RUNBOOK.md).
+Для запуска скопируйте `.env.example` в `.env`, выполните `pnpm auth:generate-key` и внесите выведенные значения ключа и идентификатора в `.env`. Не публикуйте приватный ключ. Затем выполните `pnpm stack:up`. Миграции применяются автоматически; API доступен на порту 3000, worker — на 3001. Остановка — `pnpm stack:down`. Для запуска приложений на хосте используйте `pnpm infra:up`, `pnpm db:migrate` и `pnpm dev`. Подробнее о настройке и сбросе данных — в [руководстве по эксплуатации](docs/RUNBOOK.md).
 
 ## Документация
 

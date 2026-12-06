@@ -1,26 +1,55 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
+  Get,
+  HttpCode,
   Inject,
   Module,
   Post,
+  Req,
+  Res,
+  UnauthorizedException,
+  UseGuards,
   type DynamicModule,
   type OnModuleDestroy,
 } from '@nestjs/common';
 import {
   RegisterRequestSchema,
+  LoginRequestSchema,
+  type LoginRequest,
   type RegisterRequest,
   type User,
 } from '@veylance/contracts';
 import { createPrismaClient, Prisma, type PrismaClient } from '@veylance/db';
 import { inspect } from 'node:util';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { createLogger } from '@veylance/observability';
+import {
+  AccessTokenGuard,
+  AccessTokens,
+  CurrentUser,
+} from '../../common/access-token.js';
 import type { Env } from '../../config/env.js';
 import { PasswordService } from './password.service.js';
+import {
+  DUMMY_HASH,
+  SESSION_DB,
+  SESSION_ENV,
+  SESSION_LOGGER,
+  SessionService,
+} from './session.service.js';
 
 const DATABASE = Symbol('DATABASE');
 
 class RegisterDto implements RegisterRequest {
   static readonly schema = RegisterRequestSchema;
+  declare email: string;
+  declare password: string;
+}
+
+class LoginDto implements LoginRequest {
+  static readonly schema = LoginRequestSchema;
   declare email: string;
   declare password: string;
 }
@@ -68,11 +97,108 @@ export class AuthService {
 
 @Controller('auth')
 class AuthController {
-  constructor(@Inject(AuthService) private readonly auth: AuthService) {}
+  constructor(
+    @Inject(AuthService) private readonly auth: AuthService,
+    @Inject(SessionService) private readonly sessions: SessionService,
+    @Inject(SESSION_ENV) private readonly env: Env,
+  ) {}
 
   @Post('register')
   register(@Body() input: RegisterDto): Promise<User> {
     return this.auth.register(input);
+  }
+
+  @Post('login')
+  @HttpCode(200)
+  async login(
+    @Body() input: LoginDto,
+    @Req() req: IncomingMessage,
+    @Res({ passthrough: true }) res: ServerResponse,
+  ) {
+    this.requireHeader(req);
+    const result = await this.sessions.login(input.email, input.password);
+    this.setCookies(res, result.token);
+    return { accessToken: result.accessToken };
+  }
+
+  @Post('refresh')
+  @HttpCode(200)
+  async refresh(
+    @Req() req: IncomingMessage,
+    @Res({ passthrough: true }) res: ServerResponse,
+  ) {
+    this.requireHeader(req);
+    const token = this.refreshCookie(req);
+    if (!token) throw new UnauthorizedException();
+    const result = await this.sessions.refresh(token);
+    this.setCookies(res, result.token);
+    return { accessToken: result.accessToken };
+  }
+
+  @Post('logout')
+  @HttpCode(204)
+  async logout(
+    @Req() req: IncomingMessage,
+    @Res({ passthrough: true }) res: ServerResponse,
+  ) {
+    this.requireHeader(req);
+    const token = this.refreshCookie(req);
+    if (token) await this.sessions.logout(token);
+    this.setCookies(res);
+  }
+
+  @Post('logout-all')
+  @HttpCode(204)
+  @UseGuards(AccessTokenGuard)
+  async logoutAll(
+    @CurrentUser() userId: string,
+    @Req() req: IncomingMessage,
+    @Res({ passthrough: true }) res: ServerResponse,
+  ) {
+    this.requireHeader(req);
+    await this.sessions.logoutAll(userId);
+    this.setCookies(res);
+  }
+
+  @Get('me')
+  @UseGuards(AccessTokenGuard)
+  me(@CurrentUser() userId: string) {
+    return this.sessions.me(userId);
+  }
+
+  private requireHeader(req: IncomingMessage): void {
+    if (req.headers['x-veylance-request'] !== '1')
+      throw new ForbiddenException();
+  }
+
+  private refreshCookie(req: IncomingMessage): string | undefined {
+    const entries = (req.headers.cookie ?? '')
+      .split(';')
+      .map((part) => part.trim());
+    const matches = entries.filter((entry) =>
+      entry.startsWith('veylance_refresh='),
+    );
+    if (matches.length !== 1) return undefined;
+    const value = matches[0]!.slice('veylance_refresh='.length);
+    return /^[A-Za-z0-9_-]{43}$/.test(value) ? value : undefined;
+  }
+
+  private setCookies(res: ServerResponse, token?: string): void {
+    const secure = this.env.NODE_ENV === 'production' ? '; Secure' : '';
+    const age = token ? this.env.REFRESH_TTL_SECONDS : 0;
+    res.setHeader('Set-Cookie', [
+      `veylance_refresh=${token ?? ''}; Path=/api/auth; HttpOnly; SameSite=Strict; Max-Age=${age}${secure}`,
+      `veylance_session=${token ? '1' : ''}; Path=/; SameSite=Strict; Max-Age=${age}${secure}`,
+    ]);
+  }
+}
+
+@Controller('.well-known')
+class JwksController {
+  constructor(@Inject(AccessTokens) private readonly tokens: AccessTokens) {}
+  @Get('jwks.json')
+  jwks() {
+    return this.tokens.jwks;
   }
 }
 
@@ -85,10 +211,13 @@ class DatabaseCleanup implements OnModuleDestroy {
 
 @Module({})
 export class AuthModule {
-  static configure(env: Env): DynamicModule {
+  static configure(
+    env: Env,
+    logger: ReturnType<typeof createLogger>,
+  ): DynamicModule {
     return {
       module: AuthModule,
-      controllers: [AuthController],
+      controllers: [AuthController, JwksController],
       providers: [
         {
           provide: DATABASE,
@@ -96,6 +225,16 @@ export class AuthModule {
         },
         PasswordService,
         AuthService,
+        { provide: SESSION_DB, useExisting: DATABASE },
+        { provide: SESSION_ENV, useValue: env },
+        { provide: SESSION_LOGGER, useValue: logger },
+        {
+          provide: DUMMY_HASH,
+          inject: [PasswordService],
+          useFactory: (passwords: PasswordService) =>
+            passwords.hash('dummy login password'),
+        },
+        SessionService,
         DatabaseCleanup,
       ],
     };

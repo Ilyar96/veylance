@@ -7,6 +7,8 @@ describe('API environment', () => {
       parseEnv({
         DATABASE_URL: 'postgresql://localhost/db',
         REDIS_URL: 'redis://localhost',
+        JWT_PRIVATE_KEY: 'test',
+        JWT_KID: 'test',
       }),
     ).toMatchObject({ API_PORT: 3000, LOG_LEVEL: 'info' });
   });

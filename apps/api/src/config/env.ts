@@ -23,6 +23,19 @@ const schema = z.object({
   LOG_LEVEL: z
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .default('info'),
+  NODE_ENV: z
+    .enum(['development', 'test', 'production'])
+    .default('development'),
+  JWT_PRIVATE_KEY: z.string().min(1),
+  JWT_KID: z.string().min(1),
+  JWT_ISSUER: z.string().min(1).default('veylance'),
+  JWT_AUDIENCE: z.string().min(1).default('veylance-api'),
+  REFRESH_TTL_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(60)
+    .max(31536000)
+    .default(2592000),
 });
 
 export type Env = z.infer<typeof schema>;
