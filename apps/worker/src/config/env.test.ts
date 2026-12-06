@@ -20,6 +20,20 @@ describe('worker environment', () => {
       parseEnv({ DATABASE_URL: '', REDIS_URL: 'redis://localhost' }),
     ).toThrow(/DATABASE_URL/);
   });
+  it('validates the degraded threshold', () => {
+    const base = {
+      DATABASE_URL: 'postgresql://localhost/db',
+      REDIS_URL: 'redis://localhost',
+    };
+    expect(parseEnv(base).CHECK_DEGRADED_THRESHOLD_MS).toBe(2000);
+    expect(
+      parseEnv({ ...base, CHECK_DEGRADED_THRESHOLD_MS: '50' })
+        .CHECK_DEGRADED_THRESHOLD_MS,
+    ).toBe(50);
+    expect(() =>
+      parseEnv({ ...base, CHECK_DEGRADED_THRESHOLD_MS: '0' }),
+    ).toThrow(/CHECK_DEGRADED_THRESHOLD_MS/);
+  });
   it('accepts normalized exact exceptions only outside production', () => {
     const base = {
       DATABASE_URL: 'postgresql://localhost/db',

@@ -22,6 +22,11 @@ const schema = z
         'Must be a Redis URL',
       ),
     WORKER_PORT: z.coerce.number().int().min(1).max(65535).default(3001),
+    CHECK_DEGRADED_THRESHOLD_MS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(2000),
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),
