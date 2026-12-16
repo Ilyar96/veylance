@@ -10,6 +10,7 @@ export default defineConfig([
     '**/.next/**',
     '**/coverage/**',
     '**/node_modules/**',
+    '**/.agents/skills/**/assets/**/*.tsx',
   ]),
   {
     files: ['**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}'],
