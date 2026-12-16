@@ -8,3 +8,4 @@ test-results
 temp
 pnpm-lock.yaml
 packages/db/src/generated
+apps/web/next-env.d.ts

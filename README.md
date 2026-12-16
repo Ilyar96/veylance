@@ -2,7 +2,7 @@
 
 Veylance — проект платформы мониторинга сайтов и API: проверки по расписанию, показатели доступности и задержки, SSL, инциденты и уведомления.
 
-Репозиторий использует Node.js 24, pnpm workspaces и Turborepo с общими конфигурациями TypeScript, ESLint и Prettier. Docker Compose предоставляет PostgreSQL с TimescaleDB, Redis и Mailpit для локальной разработки. Пакеты содержат Prisma-клиент, общие контракты и средства наблюдаемости. API поддерживает регистрацию, управление сессиями, проектами и настройками мониторов пользователя. Worker выполняет HTTP-проверки по расписанию, сохраняет результаты и публикует события.
+Репозиторий использует Node.js 24, pnpm workspaces и Turborepo с общими конфигурациями TypeScript, ESLint и Prettier. Docker Compose предоставляет PostgreSQL с TimescaleDB, Redis и Mailpit для локальной разработки. Пакеты содержат Prisma-клиент, общие контракты и средства наблюдаемости. API поддерживает регистрацию, управление сессиями, проектами и настройками мониторов пользователя. Worker выполняет HTTP-проверки по расписанию, сохраняет результаты и публикует события. Web содержит адаптивную оболочку без подключения данных и проверки сессии.
 
 Из корня репозитория доступны `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm test` и `pnpm format:check`; отдельная команда `pnpm test:e2e` требует работающего Docker. На Windows при ограничениях PowerShell используйте `pnpm.cmd`.
 
@@ -14,4 +14,5 @@ Veylance — проект платформы мониторинга сайтов
 - [API](docs/API.md), [модель данных](docs/DATA-MODEL.md) и [события](docs/EVENTS.md).
 - [Запуск и эксплуатация](docs/RUNBOOK.md), [наблюдаемость](docs/OBSERVABILITY.md) и [безопасность](docs/SECURITY.md).
 - [Тестирование](docs/TESTING.md) и [правила интерфейса](docs/UI-GUIDELINES.md).
+- [Веб-приложение](docs/services/web.md).
 - [Тестовая HTTP-цель](docs/services/mock-target.md).

@@ -49,7 +49,7 @@ pnpm stack:down
 
 ## Приложения на хосте
 
-После запуска инфраструктуры и применения миграций выполните `pnpm dev`. API, worker и mock-target запускаются одновременно; порты API и worker задаются через `API_PORT` и `WORKER_PORT`, mock-target слушает `127.0.0.1:3002`. В API и worker доступны `/health` и `/metrics`, по умолчанию на `http://127.0.0.1:3000` и `http://127.0.0.1:3001`. Для собранных приложений используйте `pnpm build`, затем `pnpm --filter @veylance/api start` или `pnpm --filter @veylance/worker start`.
+После запуска инфраструктуры и применения миграций выполните `pnpm dev`. API, worker, mock-target и web запускаются одновременно; порты API и worker задаются через `API_PORT` и `WORKER_PORT`, mock-target слушает `127.0.0.1:3002`, web — порт 3003. В API и worker доступны `/health` и `/metrics`, по умолчанию на `http://127.0.0.1:3000` и `http://127.0.0.1:3001`. Для собранных приложений используйте `pnpm build`, затем `pnpm --filter @veylance/api start` или `pnpm --filter @veylance/worker start`. Настройка прокси и отдельный запуск web описаны в [web](services/web.md).
 
 Переменные окружения процесса имеют приоритет над корневым `.env`. При ошибке валидации запуск прерывается со списком проблем. Если `/health` возвращает 503, проверьте состояние PostgreSQL и Redis и адреса `DATABASE_URL` и `REDIS_URL`. Подробности — в описаниях [API](services/api.md) и [worker](services/worker.md).
 

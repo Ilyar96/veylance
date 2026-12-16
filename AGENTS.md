@@ -14,7 +14,7 @@
 - `pnpm db:generate`, `pnpm db:migrate`, `pnpm db:deploy` — генерация Prisma-клиента, создание и применение миграций в разработке, применение миграций без диалогов.
 - `pnpm auth:generate-key` — генерация приватного ES256-ключа и `kid` для локальной настройки; вывод содержит секрет.
 
-На Windows при ограничениях политики PowerShell используйте `pnpm.cmd` вместо `pnpm`. Тесты есть в `packages/contracts`, `packages/observability`, `apps/api`, `apps/worker` и `apps/mock-target`.
+На Windows при ограничениях политики PowerShell используйте `pnpm.cmd` вместо `pnpm`. Тесты есть в `packages/contracts`, `packages/observability`, `apps/api`, `apps/worker`, `apps/mock-target` и `apps/web`.
 
 ## Структура
 
@@ -32,11 +32,11 @@
 - Общий tsconfig для библиотек — `@veylance/config/tsconfig/library.json` (`module` и `moduleResolution` `NodeNext`).
 - Тестовый раннер — Vitest, скрипт `test` в пакете запускает `vitest run`; подробности в [docs/TESTING.md](docs/TESTING.md).
 - Prisma-клиент генерируется в `packages/db/src/generated` (игнорируется Git) задачей Turborepo `db:generate`, от которой зависят `build`, `lint` и `typecheck`. Prisma читает `DATABASE_URL` из корневого `.env` через `prisma.config.ts`.
-- Приложения читают `process.env` только в `src/config/env.ts`; общие служебные средства находятся в `@veylance/observability`. Задачи `dev`, `lint`, `typecheck` и `test` предварительно собирают зависимости workspace.
+- API и worker читают `process.env` только в `src/config/env.ts`, web — в `src/shared/config/env.ts`; общие служебные средства находятся в `@veylance/observability`. Задачи `dev`, `lint`, `typecheck` и `test` предварительно собирают зависимости workspace.
 
 ## Frontend
 
-Для будущего `apps/web` принято использовать Feature-Sliced Design вместе с Next.js App Router; приложение пока не создано. Правила слоёв и маршрутов — в [инструкции frontend](.github/instructions/frontend.instructions.md) и [ADR 0006](docs/adr/0006-frontend-fsd.md).
+`apps/web` использует Feature-Sliced Design вместе с Next.js App Router. Правила слоёв и маршрутов — в [инструкции frontend](.github/instructions/frontend.instructions.md) и [ADR 0006](docs/adr/0006-frontend-fsd.md); запуск и прокси — в [описании web](docs/services/web.md). Маршруты оболочки пока не защищены.
 
 ## Границы модулей
 

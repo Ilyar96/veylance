@@ -3,6 +3,8 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build", "db:generate"],
+      "env": ["API_ORIGIN"],
+      "inputs": ["$TURBO_DEFAULT$", ".env*"],
       "outputs": ["dist/**", ".next/**"]
     },
     "lint": {
@@ -15,6 +17,7 @@
     "test:e2e": { "dependsOn": ["^build", "db:generate"], "cache": false },
     "dev": {
       "dependsOn": ["^build"],
+      "env": ["API_ORIGIN"],
       "cache": false,
       "persistent": true
     },
