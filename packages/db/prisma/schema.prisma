@@ -114,6 +114,24 @@ model MonitorState {
   @@schema("monitoring")
 }
 
+model MonitoringProjectOwnership {
+  projectId String @id @map("project_id") @db.Uuid
+  ownerId   String @map("owner_id") @db.Uuid
+
+  @@index([ownerId])
+  @@map("project_ownership")
+  @@schema("monitoring")
+}
+
+model MonitoringMonitorOwnership {
+  monitorId String @id @map("monitor_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+
+  @@index([projectId])
+  @@map("monitor_ownership")
+  @@schema("monitoring")
+}
+
 model DeletedMonitor {
   monitorId String @id @map("monitor_id") @db.Uuid
 

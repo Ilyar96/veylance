@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { channel } from 'node:diagnostics_channel';
 import { once } from 'node:events';
 import { ClientRequest, type Server } from 'node:http';
@@ -294,6 +294,97 @@ describe('Auth with PostgreSQL and Redis', () => {
       .send(credentials)
       .expect(429);
     expect(Number(response.headers['retry-after'])).toBeGreaterThan(0);
+  });
+
+  it('keeps monitoring ownership transactional before any checks', async () => {
+    if (!db) throw new Error('Test database unavailable');
+    const ownerId = randomUUID();
+    const otherOwnerId = randomUUID();
+    const project = await db.project.create({
+      data: { ownerId, name: 'Project' },
+    });
+    const otherProject = await db.project.create({
+      data: { ownerId: otherOwnerId, name: 'Other' },
+    });
+    const monitor = await db.monitor.create({
+      data: {
+        projectId: project.id,
+        name: 'Site',
+        url: 'https://example.com',
+        method: 'GET',
+        intervalSeconds: 30,
+        timeoutSeconds: 10,
+        expectedStatusCodes: [200],
+        headers: {},
+      },
+    });
+    expect(
+      await db.monitorState.count({ where: { monitorId: monitor.id } }),
+    ).toBe(0);
+    expect(
+      await db.monitoringProjectOwnership.findUnique({
+        where: { projectId: project.id },
+      }),
+    ).toEqual({ projectId: project.id, ownerId });
+    expect(
+      await db.monitoringMonitorOwnership.findUnique({
+        where: { monitorId: monitor.id },
+      }),
+    ).toEqual({ monitorId: monitor.id, projectId: project.id });
+
+    await expect(
+      db.$transaction(async (tx) => {
+        await tx.project.update({
+          where: { id: project.id },
+          data: { ownerId: otherOwnerId },
+        });
+        await tx.monitor.delete({ where: { id: monitor.id } });
+        throw new Error('rollback');
+      }),
+    ).rejects.toThrow('rollback');
+    expect(
+      await db.monitoringProjectOwnership.findUnique({
+        where: { projectId: project.id },
+      }),
+    ).toEqual({ projectId: project.id, ownerId });
+    expect(
+      await db.monitoringMonitorOwnership.findUnique({
+        where: { monitorId: monitor.id },
+      }),
+    ).not.toBeNull();
+
+    await db.project.update({
+      where: { id: project.id },
+      data: { ownerId: otherOwnerId },
+    });
+    await db.monitor.update({
+      where: { id: monitor.id },
+      data: { projectId: otherProject.id },
+    });
+    expect(
+      await db.monitoringProjectOwnership.findUnique({
+        where: { projectId: project.id },
+      }),
+    ).toEqual({ projectId: project.id, ownerId: otherOwnerId });
+    expect(
+      await db.monitoringMonitorOwnership.findUnique({
+        where: { monitorId: monitor.id },
+      }),
+    ).toEqual({ monitorId: monitor.id, projectId: otherProject.id });
+    await db.project.delete({ where: { id: otherProject.id } });
+    expect(
+      await db.monitoringProjectOwnership.findUnique({
+        where: { projectId: otherProject.id },
+      }),
+    ).toBeNull();
+    expect(
+      await db.monitoringMonitorOwnership.findUnique({
+        where: { monitorId: monitor.id },
+      }),
+    ).toBeNull();
+    await db.$executeRaw`TRUNCATE TABLE projects.projects CASCADE`;
+    expect(await db.monitoringProjectOwnership.count()).toBe(0);
+    expect(await db.monitoringMonitorOwnership.count()).toBe(0);
   });
 
   it('isolates CRUD and paginates 50 projects with identical creation times', async () => {
