@@ -3,6 +3,10 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useTheme } from 'next-themes';
+import { useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { toast } from 'sonner';
+import { apiClient } from '@/shared/api/client';
 import { Button } from '@/shared/ui';
 
 const links = [
@@ -50,6 +54,21 @@ function ThemeToggle() {
 }
 
 export function Shell({ children }: Readonly<{ children: React.ReactNode }>) {
+  const queryClient = useQueryClient();
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  async function logout() {
+    setLoggingOut(true);
+    try {
+      await apiClient.logout();
+      queryClient.clear();
+      window.location.replace('/login');
+    } catch {
+      toast.error('Не удалось выйти. Проверьте соединение и попробуйте снова.');
+      setLoggingOut(false);
+    }
+  }
+
   return (
     <div className="min-h-dvh lg:flex">
       <aside className="hidden w-64 shrink-0 border-r border-line bg-surface lg:flex lg:min-h-dvh lg:flex-col lg:gap-8 lg:p-6">
@@ -67,7 +86,18 @@ export function Shell({ children }: Readonly<{ children: React.ReactNode }>) {
           <span className="hidden text-sm font-medium text-subtle lg:block">
             Мониторинг сервисов
           </span>
-          <ThemeToggle />
+          <div className="flex items-center gap-2">
+            <ThemeToggle />
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11 px-4"
+              onClick={() => void logout()}
+              disabled={loggingOut}
+            >
+              {loggingOut ? 'Выход…' : 'Выйти'}
+            </Button>
+          </div>
         </header>
         <main className="mx-auto w-full max-w-6xl px-5 pt-8 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8 lg:pb-8">
           {children}

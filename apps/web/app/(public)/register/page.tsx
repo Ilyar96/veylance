@@ -1,12 +1,5 @@
-import { PlaceholderPage } from '@/_pages/placeholder';
+import { AuthPage } from '@/_pages/auth';
 
 export default function RegisterPage() {
-  return (
-    <main className="mx-auto min-h-dvh max-w-lg p-6">
-      <PlaceholderPage
-        title="Регистрация"
-        description="Регистрация пока недоступна."
-      />
-    </main>
-  );
+  return <AuthPage mode="register" />;
 }

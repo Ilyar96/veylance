@@ -1,9 +1,10 @@
-import { PlaceholderPage } from '@/_pages/placeholder';
+import { AuthPage } from '@/_pages/auth';
 
-export default function LoginPage() {
-  return (
-    <main className="mx-auto min-h-dvh max-w-lg p-6">
-      <PlaceholderPage title="Вход" description="Вход пока недоступен." />
-    </main>
-  );
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ session?: string }>;
+}) {
+  const { session } = await searchParams;
+  return <AuthPage mode="login" sessionExpired={session === 'expired'} />;
 }

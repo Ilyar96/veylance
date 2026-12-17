@@ -36,7 +36,7 @@
 
 ## Frontend
 
-`apps/web` использует Feature-Sliced Design вместе с Next.js App Router. Правила слоёв и маршрутов — в [инструкции frontend](.github/instructions/frontend.instructions.md) и [ADR 0006](docs/adr/0006-frontend-fsd.md); запуск и прокси — в [описании web](docs/services/web.md). Маршруты оболочки пока не защищены.
+`apps/web` использует Feature-Sliced Design вместе с Next.js App Router. Правила слоёв и маршрутов — в [инструкции frontend](.github/instructions/frontend.instructions.md) и [ADR 0006](docs/adr/0006-frontend-fsd.md); запуск, прокси и проверка сессии — в [описании web](docs/services/web.md).
 
 ## Границы модулей
 
