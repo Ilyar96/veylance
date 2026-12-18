@@ -14,6 +14,8 @@ import {
 import { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
 import type { Env } from '../../config/env.js';
+import { MonitoringReadController } from './monitoring-read.controller.js';
+import { MonitoringReadService } from './monitoring-read.service.js';
 import {
   CHECKS_QUEUE,
   MONITORING_DB,
@@ -52,6 +54,7 @@ export class MonitoringModule {
     queue.on('error', () => logger.error('Checks queue error'));
     return {
       module: MonitoringModule,
+      controllers: [MonitoringReadController],
       providers: [
         { provide: CHECKS_QUEUE, useValue: queue },
         { provide: CHECKS_CONNECTION, useValue: connection },
@@ -60,6 +63,7 @@ export class MonitoringModule {
           useValue: createPrismaClient({ connectionString: env.DATABASE_URL }),
         },
         SchedulerService,
+        MonitoringReadService,
         QueueCleanup,
       ],
       exports: [CHECKS_QUEUE],

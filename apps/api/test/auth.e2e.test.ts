@@ -14,6 +14,8 @@ import { createPrismaClient, type PrismaClient } from '@veylance/db';
 import {
   ProjectSchema,
   MonitorSchema,
+  CurrentMonitorStatusSchema,
+  CheckHistoryItemSchema,
   ErrorResponseSchema,
   UserSchema,
   createCursorPageSchema,
@@ -387,6 +389,194 @@ describe('Auth with PostgreSQL and Redis', () => {
     expect(await db.monitoringMonitorOwnership.count()).toBe(0);
   });
 
+  it('reads confirmed statuses and paginates history only for the current owner', async () => {
+    if (!db) throw new Error('Test database unavailable');
+    const ownerId = await register();
+    const token = tokenSchema.parse((await login()).body).accessToken;
+    const otherCredentials = { ...credentials, email: 'other@example.com' };
+    const otherId = UserSchema.parse(
+      (
+        await request(url)
+          .post('/api/auth/register')
+          .send(otherCredentials)
+          .expect(201)
+      ).body,
+    ).id;
+    const otherToken = tokenSchema.parse(
+      (
+        await request(url)
+          .post('/api/auth/login')
+          .set('X-Veylance-Request', '1')
+          .send(otherCredentials)
+          .expect(200)
+      ).body,
+    ).accessToken;
+    const project = await db.project.create({
+      data: { ownerId, name: 'History' },
+    });
+    const statuses = `/api/projects/${project.id}/monitor-statuses`;
+    expect(
+      (
+        await request(url)
+          .get(statuses)
+          .auth(token, { type: 'bearer' })
+          .expect(200)
+      ).body,
+    ).toEqual([]);
+    const monitor = await db.monitor.create({
+      data: {
+        projectId: project.id,
+        name: 'Site',
+        url: 'https://example.com',
+        method: 'GET',
+        intervalSeconds: 30,
+        timeoutSeconds: 10,
+        expectedStatusCodes: [200],
+        headers: {},
+      },
+    });
+    const history = `/api/monitors/${monitor.id}/checks`;
+    await request(url).get(statuses).expect(401);
+    await request(url)
+      .get(statuses)
+      .auth(otherToken, { type: 'bearer' })
+      .expect(404);
+    await request(url)
+      .get(history)
+      .auth(otherToken, { type: 'bearer' })
+      .expect(404);
+    expect(
+      (
+        await request(url)
+          .get(statuses)
+          .auth(token, { type: 'bearer' })
+          .expect(200)
+      ).body,
+    ).toEqual([]);
+    expect(
+      (
+        await request(url)
+          .get(history)
+          .auth(token, { type: 'bearer' })
+          .expect(200)
+      ).body,
+    ).toEqual({ items: [], nextCursor: null });
+    const dates = Array.from(
+      { length: 43 },
+      (_, index) => new Date(Date.UTC(2026, 0, 1, 0, 0, index)),
+    );
+    await db.checkResult.createMany({
+      data: dates.map((checkedAt, index) => ({
+        monitorId: monitor.id,
+        checkedAt,
+        status: index === 41 ? 'down' : 'up',
+        reason: index === 41 ? 'timeout' : null,
+        statusCode: index === 41 ? null : 200,
+        dnsMs: 1,
+        tcpMs: 2,
+        tlsMs: null,
+        ttfbMs: 3,
+        totalMs: 6,
+        error: index === 41 ? 'timeout' : null,
+        isRecheck: index === 41,
+      })),
+    });
+    await db.monitorState.create({
+      data: {
+        monitorId: monitor.id,
+        projectId: project.id,
+        ownerId,
+        status: 'down',
+        checkedAt: dates[41]!,
+        duration: 6,
+      },
+    });
+    const statusResponse = await request(url)
+      .get(statuses)
+      .auth(token, { type: 'bearer' })
+      .expect(200);
+    expect(
+      z.array(CurrentMonitorStatusSchema).parse(statusResponse.body),
+    ).toEqual([
+      {
+        monitorId: monitor.id,
+        status: 'down',
+        reason: 'timeout',
+        checkedAt: dates[41]!.toISOString(),
+        duration: 6,
+      },
+    ]);
+    const pageSchema = createCursorPageSchema(CheckHistoryItemSchema);
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const response = await request(url)
+        .get(history)
+        .auth(token, { type: 'bearer' })
+        .query({ limit: 10, ...(cursor ? { cursor } : {}) })
+        .expect(200);
+      const page = pageSchema.parse(response.body);
+      seen.push(...page.items.map((item) => item.checkedAt));
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(seen).toEqual(dates.map((date) => date.toISOString()).reverse());
+    const plan = await db.$queryRaw<unknown[]>`
+      EXPLAIN (FORMAT JSON)
+      SELECT r.* FROM monitoring.monitor_ownership m
+      JOIN monitoring.project_ownership p ON p.project_id = m.project_id
+      LEFT JOIN LATERAL (
+        SELECT * FROM monitoring.check_results c
+        WHERE c.monitor_id = m.monitor_id
+          AND (${dates[40]}::timestamptz IS NULL OR c.checked_at < ${dates[40]}::timestamptz)
+        ORDER BY c.checked_at DESC LIMIT 11
+      ) r ON true
+      WHERE m.monitor_id = ${monitor.id}::uuid AND p.owner_id = ${ownerId}::uuid
+      ORDER BY r.checked_at DESC NULLS LAST
+    `;
+    expect(JSON.stringify(plan)).toContain('check_results_pkey');
+    await request(url)
+      .get(history)
+      .auth(token, { type: 'bearer' })
+      .query({ cursor: 'bad' })
+      .expect(400);
+
+    await db.project.update({
+      where: { id: project.id },
+      data: { ownerId: otherId },
+    });
+    await request(url)
+      .get(statuses)
+      .auth(token, { type: 'bearer' })
+      .expect(404);
+    await request(url).get(history).auth(token, { type: 'bearer' }).expect(404);
+    await request(url)
+      .get(statuses)
+      .auth(otherToken, { type: 'bearer' })
+      .expect(200);
+    await request(url)
+      .get(history)
+      .auth(otherToken, { type: 'bearer' })
+      .expect(200);
+    await db.monitor.delete({ where: { id: monitor.id } });
+    await request(url)
+      .get(history)
+      .auth(otherToken, { type: 'bearer' })
+      .expect(404);
+    expect(
+      (
+        await request(url)
+          .get(statuses)
+          .auth(otherToken, { type: 'bearer' })
+          .expect(200)
+      ).body,
+    ).toEqual([]);
+    await db.project.delete({ where: { id: project.id } });
+    await request(url)
+      .get(statuses)
+      .auth(otherToken, { type: 'bearer' })
+      .expect(404);
+  });
+
   it('isolates CRUD and paginates 50 projects with identical creation times', async () => {
     const ownerId = await register();
     const ownerToken = tokenSchema.parse((await login()).body).accessToken;
@@ -475,6 +665,10 @@ describe('Auth with PostgreSQL and Redis', () => {
     expect(paths['/api/projects/{id}']).toHaveProperty('delete');
     expect(paths['/api/projects/{projectId}/monitors']).toHaveProperty('post');
     expect(paths['/api/monitors/{id}/pause']).toHaveProperty('post');
+    expect(paths['/api/projects/{projectId}/monitor-statuses']).toHaveProperty(
+      'get',
+    );
+    expect(paths['/api/monitors/{id}/checks']).toHaveProperty('get');
     await request(url).get('/docs').expect(200);
   });
 
