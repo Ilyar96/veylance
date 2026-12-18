@@ -34,6 +34,7 @@ import {
 } from '@veylance/contracts';
 import { z } from 'zod';
 import { AccessTokenGuard, CurrentUser } from '../../common/access-token.js';
+import { ZodValidationPipe } from '../../common/zod-validation.pipe.js';
 import { MonitorsService } from './monitors.service.js';
 
 class CreateMonitorDto implements CreateMonitorRequest {
@@ -104,7 +105,8 @@ export class MonitorsController {
   create(
     @CurrentUser() userId: string,
     @Param('projectId', ParseUUIDPipe) projectId: string,
-    @Body() input: CreateMonitorDto,
+    @Body(new ZodValidationPipe(CreateMonitorDto.schema))
+    input: CreateMonitorDto,
   ) {
     return this.monitors.create(userId, projectId, input);
   }
@@ -128,7 +130,7 @@ export class MonitorsController {
   list(
     @CurrentUser() userId: string,
     @Param('projectId', ParseUUIDPipe) projectId: string,
-    @Query() query: MonitorListDto,
+    @Query(new ZodValidationPipe(MonitorListDto.schema)) query: MonitorListDto,
   ) {
     return this.monitors.list(userId, projectId, query);
   }
@@ -155,7 +157,8 @@ export class MonitorsController {
   update(
     @CurrentUser() userId: string,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() input: UpdateMonitorDto,
+    @Body(new ZodValidationPipe(UpdateMonitorDto.schema))
+    input: UpdateMonitorDto,
   ) {
     return this.monitors.update(userId, id, input);
   }

@@ -33,6 +33,7 @@
 - Тестовый раннер — Vitest, скрипт `test` в пакете запускает `vitest run`; подробности в [docs/TESTING.md](docs/TESTING.md).
 - Prisma-клиент генерируется в `packages/db/src/generated` (игнорируется Git) задачей Turborepo `db:generate`, от которой зависят `build`, `lint` и `typecheck`. Prisma читает `DATABASE_URL` из корневого `.env` через `prisma.config.ts`.
 - API и worker читают `process.env` только в `src/config/env.ts`, web — в `src/shared/config/env.ts`; общие служебные средства находятся в `@veylance/observability`. Задачи `dev`, `lint`, `typecheck` и `test` предварительно собирают зависимости workspace.
+- В API схемы `@Body` и `@Query` привязываются явно через `new ZodValidationPipe(Dto.schema)`: `tsx` в режиме разработки не генерирует метаданные типов для глобального pipe.
 
 ## Frontend
 

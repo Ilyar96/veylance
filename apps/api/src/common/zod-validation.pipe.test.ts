@@ -1,4 +1,7 @@
-import { RegisterRequestSchema } from '@veylance/contracts';
+import {
+  CursorPaginationQuerySchema,
+  RegisterRequestSchema,
+} from '@veylance/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   ValidationException,
@@ -36,5 +39,15 @@ describe('ZodValidationPipe', () => {
         expect.arrayContaining([expect.objectContaining({ path: 'email' })]),
       );
     }
+  });
+
+  it('validates and coerces explicitly bound schemas without reflected metadata', () => {
+    const explicit = new ZodValidationPipe(CursorPaginationQuerySchema);
+    const query = { type: 'query' as const, metatype: undefined };
+    expect(explicit.transform({ limit: '100' }, query)).toEqual({ limit: 100 });
+    expect(explicit.transform({}, query)).toEqual({ limit: 20 });
+    expect(() => explicit.transform({ limit: '0' }, query)).toThrow(
+      ValidationException,
+    );
   });
 });

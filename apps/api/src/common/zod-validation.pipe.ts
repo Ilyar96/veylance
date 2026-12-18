@@ -13,17 +13,20 @@ export class ValidationException extends BadRequestException {
 }
 
 export class ZodValidationPipe implements PipeTransform {
+  constructor(private readonly schema?: z.ZodType) {}
+
   transform(value: unknown, metadata: ArgumentMetadata): unknown {
     const metatype: unknown = metadata.metatype;
-    if (
-      typeof metatype !== 'function' ||
-      !('schema' in metatype) ||
-      !(metatype.schema instanceof z.ZodType)
-    ) {
-      return value;
-    }
+    const schema =
+      this.schema ??
+      (typeof metatype === 'function' &&
+      'schema' in metatype &&
+      metatype.schema instanceof z.ZodType
+        ? metatype.schema
+        : undefined);
+    if (!schema) return value;
 
-    const result = metatype.schema.safeParse(value);
+    const result = schema.safeParse(value);
     if (!result.success) {
       throw new ValidationException(
         result.error.issues.map((issue) => ({

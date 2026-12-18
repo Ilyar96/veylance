@@ -42,6 +42,7 @@ import {
   CurrentUser,
 } from '../../common/access-token.js';
 import { AuthRateLimit, LoginRateLimit } from '../../common/rate-limit.js';
+import { ZodValidationPipe } from '../../common/zod-validation.pipe.js';
 import type { Env } from '../../config/env.js';
 import { PasswordService } from './password.service.js';
 import {
@@ -152,7 +153,9 @@ class AuthController {
     description: 'User already exists',
     schema: errorSchema,
   })
-  register(@Body() input: RegisterDto): Promise<User> {
+  register(
+    @Body(new ZodValidationPipe(RegisterDto.schema)) input: RegisterDto,
+  ): Promise<User> {
     return this.auth.register(input);
   }
 
@@ -177,7 +180,7 @@ class AuthController {
   })
   @HttpCode(200)
   async login(
-    @Body() input: LoginDto,
+    @Body(new ZodValidationPipe(LoginDto.schema)) input: LoginDto,
     @Req() req: IncomingMessage,
     @Res({ passthrough: true }) res: ServerResponse,
   ) {

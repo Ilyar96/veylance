@@ -38,6 +38,7 @@ import {
 import { createPrismaClient, type PrismaClient } from '@veylance/db';
 import { z } from 'zod';
 import { AccessTokenGuard, CurrentUser } from '../../common/access-token.js';
+import { ZodValidationPipe } from '../../common/zod-validation.pipe.js';
 import type { Env } from '../../config/env.js';
 import { PROJECTS_DB, ProjectsService } from './projects.service.js';
 import { MonitorsController } from './monitors.controller.js';
@@ -78,7 +79,7 @@ function openApiObject(
 })
 @UseGuards(AccessTokenGuard)
 @Controller('projects')
-class ProjectsController {
+export class ProjectsController {
   constructor(
     @Inject(ProjectsService) private readonly projects: ProjectsService,
   ) {}
@@ -90,7 +91,11 @@ class ProjectsController {
     description: 'Created project',
     schema: openApiObject(ProjectSchema),
   })
-  create(@CurrentUser() userId: string, @Body() input: CreateProjectDto) {
+  create(
+    @CurrentUser() userId: string,
+    @Body(new ZodValidationPipe(CreateProjectDto.schema))
+    input: CreateProjectDto,
+  ) {
     return this.projects.create(userId, input);
   }
 
@@ -108,7 +113,10 @@ class ProjectsController {
     description: 'Projects',
     schema: openApiObject(createCursorPageSchema(ProjectSchema)),
   })
-  list(@CurrentUser() userId: string, @Query() query: PaginationDto) {
+  list(
+    @CurrentUser() userId: string,
+    @Query(new ZodValidationPipe(PaginationDto.schema)) query: PaginationDto,
+  ) {
     return this.projects.list(userId, query);
   }
 
@@ -144,7 +152,8 @@ class ProjectsController {
   update(
     @CurrentUser() userId: string,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() input: UpdateProjectDto,
+    @Body(new ZodValidationPipe(UpdateProjectDto.schema))
+    input: UpdateProjectDto,
   ) {
     return this.projects.update(userId, id, input);
   }

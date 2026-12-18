@@ -25,6 +25,7 @@ import {
 } from '@veylance/contracts';
 import { z } from 'zod';
 import { AccessTokenGuard, CurrentUser } from '../../common/access-token.js';
+import { ZodValidationPipe } from '../../common/zod-validation.pipe.js';
 import { MonitoringReadService } from './monitoring-read.service.js';
 
 class PaginationDto implements CursorPaginationQuery {
@@ -94,7 +95,7 @@ export class MonitoringReadController {
   history(
     @CurrentUser() userId: string,
     @Param('id', ParseUUIDPipe) id: string,
-    @Query() query: PaginationDto,
+    @Query(new ZodValidationPipe(PaginationDto.schema)) query: PaginationDto,
   ) {
     return this.monitoring.history(userId, id, query);
   }

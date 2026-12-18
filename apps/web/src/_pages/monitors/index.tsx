@@ -32,6 +32,8 @@ import {
 } from '@/shared/ui/table';
 import { fetchMonitors, fetchProjects, fetchStatuses } from './api';
 import { combineMonitors, type DisplayStatus } from './model';
+import { MonitorDelete } from './monitor-delete';
+import { MonitorFormDialog } from './monitor-form';
 
 const labels: Record<DisplayStatus, string> = {
   up: 'Доступен',
@@ -152,6 +154,13 @@ function MonitorList({ rows }: { rows: MonitorRow[] }) {
                   Длительность: {row.latest ? `${row.latest.duration} мс` : '—'}
                 </div>
                 <div>Интервал: {row.monitor.intervalSeconds} сек.</div>
+                <div className="flex flex-wrap gap-2">
+                  <MonitorFormDialog
+                    projectId={row.monitor.projectId}
+                    monitor={row.monitor}
+                  />
+                  <MonitorDelete monitor={row.monitor} />
+                </div>
               </div>
             </CardContent>
           </Card>
@@ -166,6 +175,7 @@ function MonitorList({ rows }: { rows: MonitorRow[] }) {
               <TableHead className="w-[20%]">Проверка</TableHead>
               <TableHead className="w-[14%]">Длительность</TableHead>
               <TableHead className="w-[14%]">Интервал</TableHead>
+              <TableHead>Действия</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -188,6 +198,15 @@ function MonitorList({ rows }: { rows: MonitorRow[] }) {
                 </TableCell>
                 <TableCell className="whitespace-normal">
                   {row.monitor.intervalSeconds} сек.
+                </TableCell>
+                <TableCell className="whitespace-normal">
+                  <div className="flex flex-wrap gap-2">
+                    <MonitorFormDialog
+                      projectId={row.monitor.projectId}
+                      monitor={row.monitor}
+                    />
+                    <MonitorDelete monitor={row.monitor} />
+                  </div>
                 </TableCell>
               </TableRow>
             ))}
@@ -240,14 +259,7 @@ function ProjectMonitors({ projectId }: { projectId: string }) {
             ))}
           </NativeSelect>
         </Field>
-        <div>
-          <Button type="button" className="min-h-11 px-4" disabled>
-            Добавить монитор
-          </Button>
-          <p className="mt-1 text-xs text-subtle">
-            Создание монитора пока недоступно.
-          </p>
-        </div>
+        <MonitorFormDialog projectId={projectId} />
       </div>
       {(monitors.isPending || statuses.isPending) && (
         <div
@@ -293,7 +305,7 @@ function ProjectMonitors({ projectId }: { projectId: string }) {
               description={
                 rows.length
                   ? 'Выберите другой статус или загрузите остальные мониторы.'
-                  : 'Добавьте монитор, когда создание станет доступно.'
+                  : 'Добавьте монитор для проверки доступности.'
               }
             />
           )}
