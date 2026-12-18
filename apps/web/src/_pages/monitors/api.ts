@@ -1,4 +1,5 @@
 import {
+  CheckHistoryItemSchema,
   CurrentMonitorStatusSchema,
   MonitorSchema,
   ProjectSchema,
@@ -9,6 +10,23 @@ import { apiClient } from '@/shared/api/client';
 
 const projectPageSchema = createCursorPageSchema(ProjectSchema);
 const monitorPageSchema = createCursorPageSchema(MonitorSchema);
+const checkPageSchema = createCursorPageSchema(CheckHistoryItemSchema);
+
+export async function fetchMonitor(id: string) {
+  const response = await apiClient.request(
+    `/api/monitors/${encodeURIComponent(id)}`,
+  );
+  return MonitorSchema.parse(await response.json());
+}
+
+export async function fetchChecks(id: string, cursor: string | null) {
+  const query = new URLSearchParams({ limit: '20' });
+  if (cursor) query.set('cursor', cursor);
+  const response = await apiClient.request(
+    `/api/monitors/${encodeURIComponent(id)}/checks?${query}`,
+  );
+  return checkPageSchema.parse(await response.json());
+}
 
 export async function fetchProjects() {
   const projects = [];

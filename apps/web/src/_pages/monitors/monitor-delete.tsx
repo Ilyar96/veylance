@@ -18,7 +18,13 @@ import {
 import { Button } from '@/shared/ui/button';
 import { FieldError } from '@/shared/ui/field';
 
-export function MonitorDelete({ monitor }: { monitor: Monitor }) {
+export function MonitorDelete({
+  monitor,
+  onDeleted,
+}: {
+  monitor: Monitor;
+  onDeleted?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const queryClient = useQueryClient();
   const remove = useMutation({
@@ -27,6 +33,8 @@ export function MonitorDelete({ monitor }: { monitor: Monitor }) {
         method: 'DELETE',
       }),
     onSuccess: async () => {
+      setOpen(false);
+      onDeleted?.();
       await Promise.all([
         queryClient.invalidateQueries({
           queryKey: ['monitors', monitor.projectId],
@@ -34,9 +42,11 @@ export function MonitorDelete({ monitor }: { monitor: Monitor }) {
         queryClient.invalidateQueries({
           queryKey: ['monitor-statuses', monitor.projectId],
         }),
-        queryClient.invalidateQueries({ queryKey: ['monitor', monitor.id] }),
+        queryClient.invalidateQueries({
+          queryKey: ['monitor', monitor.id],
+          refetchType: onDeleted ? 'none' : 'active',
+        }),
       ]);
-      setOpen(false);
     },
   });
   return (

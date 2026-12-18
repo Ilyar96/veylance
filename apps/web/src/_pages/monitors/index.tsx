@@ -7,6 +7,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { CreateProjectRequestSchema, ProjectSchema } from '@veylance/contracts';
+import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { apiClient } from '@/shared/api/client';
@@ -31,20 +32,17 @@ import {
   TableRow,
 } from '@/shared/ui/table';
 import { fetchMonitors, fetchProjects, fetchStatuses } from './api';
-import { combineMonitors, type DisplayStatus } from './model';
+import {
+  combineMonitors,
+  monitorPath,
+  statusLabels,
+  type DisplayStatus,
+} from './model';
 import { MonitorDelete } from './monitor-delete';
 import { MonitorFormDialog } from './monitor-form';
 
-const labels: Record<DisplayStatus, string> = {
-  up: 'Доступен',
-  degraded: 'Нестабилен',
-  down: 'Недоступен',
-  pending: 'Ожидает проверки',
-  paused: 'На паузе',
-};
-
 function Status({ status }: { status: DisplayStatus }) {
-  return <Badge variant={status}>{labels[status]}</Badge>;
+  return <Badge variant={status}>{statusLabels[status]}</Badge>;
 }
 
 function ProjectForm({ onCreated }: { onCreated: (id: string) => void }) {
@@ -137,7 +135,14 @@ function MonitorList({ rows }: { rows: MonitorRow[] }) {
         {rows.map((row) => (
           <Card key={row.monitor.id} className="@container min-w-0">
             <CardHeader>
-              <CardTitle className="break-all">{row.monitor.name}</CardTitle>
+              <CardTitle className="break-all">
+                <Link
+                  className="inline-flex min-h-11 items-center underline"
+                  href={monitorPath(row.monitor.projectId, row.monitor.id)}
+                >
+                  {row.monitor.name}
+                </Link>
+              </CardTitle>
               <CardDescription className="break-all">
                 {row.monitor.url}
               </CardDescription>
@@ -183,7 +188,12 @@ function MonitorList({ rows }: { rows: MonitorRow[] }) {
               <TableRow key={row.monitor.id}>
                 <TableCell className="whitespace-normal">
                   <div className="break-all font-medium">
-                    {row.monitor.name}
+                    <Link
+                      className="inline-flex min-h-11 items-center underline"
+                      href={monitorPath(row.monitor.projectId, row.monitor.id)}
+                    >
+                      {row.monitor.name}
+                    </Link>
                   </div>
                   <div className="break-all text-subtle">{row.monitor.url}</div>
                 </TableCell>
@@ -252,7 +262,7 @@ function ProjectMonitors({ projectId }: { projectId: string }) {
             className="w-full [&_select]:min-h-11"
           >
             <NativeSelectOption value="all">Все статусы</NativeSelectOption>
-            {Object.entries(labels).map(([value, label]) => (
+            {Object.entries(statusLabels).map(([value, label]) => (
               <NativeSelectOption key={value} value={value}>
                 {label}
               </NativeSelectOption>
@@ -308,6 +318,9 @@ function ProjectMonitors({ projectId }: { projectId: string }) {
                   : 'Добавьте монитор для проверки доступности.'
               }
             />
+          )}
+          {monitors.isFetchingNextPage && (
+            <Skeleton label="Загрузка следующих мониторов" />
           )}
           {monitors.hasNextPage && (
             <Button
