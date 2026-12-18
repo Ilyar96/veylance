@@ -34,6 +34,7 @@ import {
 import { fetchMonitors, fetchProjects, fetchStatuses } from './api';
 import {
   combineMonitors,
+  formatDuration,
   monitorPath,
   statusLabels,
   type DisplayStatus,
@@ -156,7 +157,7 @@ function MonitorList({ rows }: { rows: MonitorRow[] }) {
                   Проверка: <CheckedAt row={row} />
                 </div>
                 <div>
-                  Длительность: {row.latest ? `${row.latest.duration} мс` : '—'}
+                  Длительность: {formatDuration(row.latest?.duration ?? null)}
                 </div>
                 <div>Интервал: {row.monitor.intervalSeconds} сек.</div>
                 <div className="flex flex-wrap gap-2">
@@ -204,7 +205,7 @@ function MonitorList({ rows }: { rows: MonitorRow[] }) {
                   <CheckedAt row={row} />
                 </TableCell>
                 <TableCell className="whitespace-normal">
-                  {row.latest ? `${row.latest.duration} мс` : '—'}
+                  {formatDuration(row.latest?.duration ?? null)}
                 </TableCell>
                 <TableCell className="whitespace-normal">
                   {row.monitor.intervalSeconds} сек.

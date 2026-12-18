@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CurrentMonitorStatus, Monitor } from '@veylance/contracts';
-import { combineMonitors } from './model';
+import { combineMonitors, formatDuration } from './model';
 
 const monitor: Monitor = {
   id: '00000000-0000-4000-8000-000000000001',
@@ -40,5 +40,17 @@ describe('combineMonitors', () => {
     expect(combineMonitors([paused], [latest])).toEqual([
       { monitor: paused, latest, status: 'paused' },
     ]);
+  });
+});
+
+describe('formatDuration', () => {
+  it('rounds fractional milliseconds for display', () => {
+    expect(formatDuration(1.018437999999915)).toBe('1,02 мс');
+    expect(formatDuration(1.999)).toBe('2 мс');
+  });
+
+  it('distinguishes zero from a missing timing', () => {
+    expect(formatDuration(0)).toBe('0 мс');
+    expect(formatDuration(null)).toBe('—');
   });
 });

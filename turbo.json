@@ -3,7 +3,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build", "db:generate"],
-      "env": ["API_ORIGIN"],
+      "env": ["API_ORIGIN", "NEXT_STANDALONE"],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
       "outputs": ["dist/**", ".next/**"]
     },

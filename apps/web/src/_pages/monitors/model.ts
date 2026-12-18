@@ -10,6 +10,14 @@ export const statusLabels: Record<DisplayStatus, string> = {
   paused: 'На паузе',
 };
 
+const durationFormatter = new Intl.NumberFormat('ru-RU', {
+  maximumFractionDigits: 2,
+});
+
+export function formatDuration(value: number | null) {
+  return value === null ? '—' : `${durationFormatter.format(value)} мс`;
+}
+
 export function monitorPath(projectId: string, monitorId: string) {
   return `/projects/${encodeURIComponent(projectId)}/monitors/${encodeURIComponent(monitorId)}`;
 }

@@ -8,10 +8,11 @@
   "scripts": {
     "dev": "turbo run dev",
     "build": "turbo run build",
-    "lint": "turbo run lint",
-    "typecheck": "turbo run typecheck",
+    "lint": "eslint --flag v10_config_lookup_from_file playwright.config.ts tests && turbo run lint",
+    "typecheck": "tsc --noEmit -p tsconfig.json && turbo run typecheck",
     "test": "turbo run test",
     "test:e2e": "turbo run test:e2e",
+    "test:ui": "playwright test",
     "db:generate": "pnpm --filter @veylance/db db:generate",
     "db:migrate": "pnpm --filter @veylance/db db:migrate",
     "db:deploy": "pnpm --filter @veylance/db db:deploy",
@@ -35,11 +36,14 @@
   "devDependencies": {
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^24.0.0",
     "@veylance/config": "workspace:*",
     "eslint": "^9.39.5",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.3",
     "prettier": "^3.10.2",
-    "turbo": "^2.11.13"
+    "turbo": "^2.11.13",
+    "typescript": "~6.0.0"
   }
 }

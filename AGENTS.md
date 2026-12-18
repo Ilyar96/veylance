@@ -6,8 +6,9 @@
 
 - `pnpm dev` — запуск доступных задач разработки.
 - `pnpm build` — сборка доступных пакетов.
-- `pnpm lint`, `pnpm typecheck`, `pnpm test` — проверки через Turborepo.
+- `pnpm lint`, `pnpm typecheck` — проверки корневых файлов Playwright и пакетов через Turborepo; `pnpm test` — тесты пакетов через Turborepo.
 - `pnpm test:e2e` — интеграционные HTTP-тесты с изолированными контейнерами PostgreSQL и Redis; нужен Docker.
+- `pnpm test:ui` — браузерные тесты Playwright против отдельно запущенного тестового стека; настройка описана в `docs/TESTING.md`.
 - `pnpm format` — форматирование, `pnpm format:check` — проверка форматирования.
 - `pnpm infra:up`, `pnpm infra:down`, `pnpm infra:logs` — запуск с ожиданием готовности, остановка и просмотр логов инфраструктуры.
 - `pnpm stack:up`, `pnpm stack:down` — сборка и запуск полного Compose-стека с миграциями, остановка без удаления данных.

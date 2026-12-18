@@ -6,6 +6,8 @@
 **/node_modules
 **/dist
 **/.turbo
+**/.next
+**/*.tsbuildinfo
 **/coverage
 **/src/generated
 temp

@@ -11,8 +11,14 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiClient, ApiError } from '@/shared/api/client';
 import { MonitorDetailsPage } from './details';
+import { MonitorsPage } from './index';
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => '/monitors',
+  useSearchParams: () =>
+    new URLSearchParams('project=11111111-1111-4111-8111-111111111111'),
+}));
 
 const projectId = '11111111-1111-4111-8111-111111111111';
 const monitorId = '22222222-2222-4222-8222-222222222222';
@@ -39,11 +45,11 @@ const check = {
   status: 'down',
   reason: 'status',
   statusCode: 500,
-  dnsMs: 1,
+  dnsMs: 1.018437999999915,
   tcpMs: 2,
   tlsMs: null,
   ttfbMs: 3,
-  totalMs: 6,
+  totalMs: 6.12345,
   error: 'status',
   isRecheck: false,
 };
@@ -80,7 +86,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('monitor details', () => {
+describe('monitor pages', () => {
   it('shows confirmed failure, latest timings and loads history using its cursor', async () => {
     const request = vi
       .spyOn(apiClient, 'request')
@@ -123,8 +129,10 @@ describe('monitor details', () => {
       (await screen.findAllByText('Сервер вернул неожиданный HTTP-код.'))
         .length,
     ).toBeGreaterThan(0);
-    expect(await screen.findByText('DNS: 1 мс')).toBeTruthy();
+    expect(await screen.findByText('DNS: 1,02 мс')).toBeTruthy();
     expect(screen.getByText('TTFB: 3 мс')).toBeTruthy();
+    expect(screen.getByText('Всего: 6,12 мс')).toBeTruthy();
+    expect(screen.getByRole('cell', { name: '6,12 мс' })).toBeTruthy();
     fireEvent.click(
       await screen.findByRole('button', { name: 'Загрузить ещё' }),
     );
@@ -138,6 +146,52 @@ describe('monitor details', () => {
         screen.queryByRole('button', { name: 'Загрузить ещё' }),
       ).toBeNull(),
     );
+  });
+
+  describe('monitor list durations', () => {
+    it('rounds the duration in both the card and the table', async () => {
+      vi.spyOn(apiClient, 'request').mockImplementation((path) => {
+        if (path.startsWith('/api/projects?'))
+          return Promise.resolve(
+            response({
+              items: [
+                {
+                  id: projectId,
+                  name: 'Проект',
+                  createdAt: date,
+                  updatedAt: date,
+                },
+              ],
+              nextCursor: null,
+            }),
+          );
+        if (path.includes('monitor-statuses'))
+          return Promise.resolve(
+            response([
+              {
+                monitorId,
+                status: 'up',
+                reason: null,
+                checkedAt: date,
+                duration: 1.018437999999915,
+              },
+            ]),
+          );
+        return Promise.resolve(
+          response({ items: [monitor], nextCursor: null }),
+        );
+      });
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      render(
+        <QueryClientProvider client={client}>
+          <MonitorsPage />
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByText('Длительность: 1,02 мс')).toBeTruthy();
+      expect(screen.getByRole('cell', { name: '1,02 мс' })).toBeTruthy();
+    });
   });
 
   it('optimistically pauses and rolls back when the request fails', async () => {

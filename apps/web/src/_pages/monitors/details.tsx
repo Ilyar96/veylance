@@ -33,7 +33,7 @@ import {
   TableRow,
 } from '@/shared/ui/table';
 import { fetchChecks, fetchMonitor, fetchStatuses } from './api';
-import { statusLabels } from './model';
+import { formatDuration, statusLabels } from './model';
 import { MonitorDelete } from './monitor-delete';
 import { MonitorFormDialog } from './monitor-form';
 
@@ -60,7 +60,7 @@ function DateTime({ value }: { value: string }) {
 }
 
 function Timing({ value }: { value: number | null }) {
-  return value === null ? '—' : `${value} мс`;
+  return formatDuration(value);
 }
 
 function CheckList({ checks }: { checks: CheckHistoryItem[] }) {
