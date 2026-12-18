@@ -1,3 +1,6 @@
+import { cn } from 'cn';
+import { Button } from './button';
+
 export function EmptyState({
   title,
   description,
@@ -15,12 +18,21 @@ export function EmptyState({
   );
 }
 
-export function Skeleton({ label = 'Загрузка' }: { label?: string }) {
+export function Skeleton({
+  label = 'Загрузка',
+  className = '',
+}: {
+  label?: string;
+  className?: string;
+}) {
   return (
     <div
       role="status"
       aria-label={label}
-      className="h-24 animate-pulse rounded-2xl bg-skeleton motion-reduce:animate-none"
+      className={cn(
+        'h-24 animate-pulse rounded-2xl bg-skeleton motion-reduce:animate-none',
+        className,
+      )}
     />
   );
 }
@@ -41,4 +53,3 @@ export function ErrorState({ onRetry }: { onRetry: () => void }) {
     </section>
   );
 }
-import { Button } from './button';

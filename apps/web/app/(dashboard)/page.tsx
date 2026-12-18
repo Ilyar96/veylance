@@ -1,10 +1,11 @@
-import { PlaceholderPage } from '@/_pages/placeholder';
+import { Suspense } from 'react';
+import { MonitorsPage } from '@/_pages/monitors';
+import { Skeleton } from '@/shared/ui';
 
-export default function MonitorsPage() {
+export default function Page() {
   return (
-    <PlaceholderPage
-      title="Мониторы"
-      description="Здесь появятся ваши мониторы."
-    />
+    <Suspense fallback={<Skeleton label="Загрузка мониторов" />}>
+      <MonitorsPage />
+    </Suspense>
   );
 }
