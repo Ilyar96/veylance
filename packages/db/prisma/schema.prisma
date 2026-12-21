@@ -176,7 +176,16 @@ model Incident {
   events         IncidentEvent[]
 
   @@unique([monitorId], where: raw("\"resolved_at\" IS NULL"), map: "incidents_one_open_per_monitor")
+  @@index([ownerId, projectId, startedAt, id])
   @@map("incidents")
+  @@schema("incidents")
+}
+
+model IncidentProjectOwnership {
+  projectId String @id @map("project_id") @db.Uuid
+  ownerId   String @map("owner_id") @db.Uuid
+
+  @@map("project_ownership")
   @@schema("incidents")
 }
 

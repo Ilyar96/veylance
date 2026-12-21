@@ -14,6 +14,8 @@ import { createPrismaClient, type PrismaClient } from '@veylance/db';
 import {
   ProjectSchema,
   MonitorSchema,
+  IncidentSchema,
+  IncidentTimelineEventSchema,
   CurrentMonitorStatusSchema,
   CheckHistoryItemSchema,
   ErrorResponseSchema,
@@ -165,6 +167,178 @@ describe('Auth with PostgreSQL and Redis', () => {
     return UserSchema.parse(response.body).id;
   }
 
+  it('protects incident routes, paginates and acknowledges exactly once', async () => {
+    if (!db) throw new Error('Test database unavailable');
+    const ownerId = await register();
+    const token = tokenSchema.parse((await login()).body).accessToken;
+    const otherCredentials = { ...credentials, email: 'other@example.com' };
+    await request(url)
+      .post('/api/auth/register')
+      .send(otherCredentials)
+      .expect(201);
+    const other = tokenSchema.parse(
+      (
+        await request(url)
+          .post('/api/auth/login')
+          .set('X-Veylance-Request', '1')
+          .send(otherCredentials)
+          .expect(200)
+      ).body,
+    ).accessToken;
+    const project = await db.project.create({
+      data: { ownerId, name: 'Incidents' },
+    });
+    const path = `/api/projects/${project.id}/incidents`;
+    await request(url).get(path).expect(401);
+    expect(
+      (await request(url).get(path).auth(token, { type: 'bearer' }).expect(200))
+        .body,
+    ).toEqual({ items: [], nextCursor: null });
+    await request(url).get(path).auth(other, { type: 'bearer' }).expect(404);
+    const monitorId = randomUUID();
+    const startedAt = new Date('2026-01-01T00:00:00.000Z');
+    const closed = await db.incident.create({
+      data: {
+        monitorId,
+        projectId: project.id,
+        ownerId,
+        monitorName: 'Site',
+        monitorUrl: 'https://example.com',
+        reason: 'status',
+        startedAt,
+        resolvedAt: new Date('2026-01-01T00:00:10.000Z'),
+      },
+    });
+    const open = await db.incident.create({
+      data: {
+        monitorId,
+        projectId: project.id,
+        ownerId,
+        monitorName: 'Site',
+        monitorUrl: 'https://example.com',
+        reason: 'status',
+        startedAt,
+      },
+    });
+    await db.incidentEvent.create({
+      data: {
+        incidentId: open.id,
+        type: 'incident.opened',
+        data: {},
+        createdAt: startedAt,
+      },
+    });
+    for (const route of [
+      `/api/incidents/${open.id}`,
+      `/api/incidents/${open.id}/events`,
+    ]) {
+      await request(url).get(route).auth(other, { type: 'bearer' }).expect(404);
+    }
+    expect(
+      IncidentSchema.parse(
+        (
+          await request(url)
+            .get(`/api/incidents/${open.id}`)
+            .auth(token, { type: 'bearer' })
+            .expect(200)
+        ).body,
+      ).id,
+    ).toBe(open.id);
+    await request(url)
+      .post(`/api/incidents/${open.id}/acknowledge`)
+      .auth(other, { type: 'bearer' })
+      .expect(404);
+    const pageSchema = createCursorPageSchema(IncidentSchema);
+    const first = pageSchema.parse(
+      (
+        await request(url)
+          .get(path)
+          .query({ limit: 1 })
+          .auth(token, { type: 'bearer' })
+          .expect(200)
+      ).body,
+    );
+    expect(first.nextCursor).not.toBeNull();
+    const second = pageSchema.parse(
+      (
+        await request(url)
+          .get(path)
+          .query({ limit: 1, cursor: first.nextCursor })
+          .auth(token, { type: 'bearer' })
+          .expect(200)
+      ).body,
+    );
+    expect(
+      new Set([...first.items, ...second.items].map((item) => item.id)),
+    ).toEqual(new Set([open.id, closed.id]));
+    expect(second.nextCursor).toBeNull();
+    const filtered = pageSchema.parse(
+      (
+        await request(url)
+          .get(path)
+          .query({ status: 'closed' })
+          .auth(token, { type: 'bearer' })
+          .expect(200)
+      ).body,
+    );
+    expect(filtered.items.map((item) => item.id)).toEqual([closed.id]);
+    const active = pageSchema.parse(
+      (
+        await request(url)
+          .get(path)
+          .query({ status: 'open' })
+          .auth(token, { type: 'bearer' })
+          .expect(200)
+      ).body,
+    );
+    expect(active.items.map((item) => item.id)).toEqual([open.id]);
+    await request(url)
+      .get(path)
+      .query({ status: 'unknown' })
+      .auth(token, { type: 'bearer' })
+      .expect(400);
+    const acknowledgements = await Promise.all(
+      Array.from({ length: 3 }, () =>
+        request(url)
+          .post(`/api/incidents/${open.id}/acknowledge`)
+          .auth(token, { type: 'bearer' })
+          .expect(200),
+      ),
+    );
+    for (const response of acknowledgements) {
+      expect(IncidentSchema.parse(response.body)).toMatchObject({
+        id: open.id,
+        acknowledgedBy: ownerId,
+      });
+    }
+    const timeline = z
+      .array(IncidentTimelineEventSchema)
+      .parse(
+        (
+          await request(url)
+            .get(`/api/incidents/${open.id}/events`)
+            .auth(token, { type: 'bearer' })
+            .expect(200)
+        ).body,
+      );
+    expect(timeline.map((item) => [item.type, item.authorId])).toEqual([
+      ['incident.opened', null],
+      ['incident.acknowledged', ownerId],
+    ]);
+    expect(
+      await db.incidentEvent.count({
+        where: { incidentId: open.id, type: 'incident.acknowledged' },
+      }),
+    ).toBe(1);
+    const spec = (await request(url).get('/docs-json').expect(200)).body as {
+      paths: Record<string, unknown>;
+    };
+    expect(spec.paths).toHaveProperty('/api/projects/{projectId}/incidents');
+    expect(spec.paths).toHaveProperty('/api/incidents/{id}');
+    expect(spec.paths).toHaveProperty('/api/incidents/{id}/events');
+    expect(spec.paths).toHaveProperty('/api/incidents/{id}/acknowledge');
+  });
+
   it('does not expose Bull Board in production and protects it in development', async () => {
     for (const mode of ['production', 'development'] as const) {
       const boardApp = await createApp(
@@ -298,7 +472,7 @@ describe('Auth with PostgreSQL and Redis', () => {
     expect(Number(response.headers['retry-after'])).toBeGreaterThan(0);
   });
 
-  it('keeps monitoring ownership transactional before any checks', async () => {
+  it('keeps ownership projections transactional before any checks', async () => {
     if (!db) throw new Error('Test database unavailable');
     const ownerId = randomUUID();
     const otherOwnerId = randomUUID();
@@ -329,6 +503,11 @@ describe('Auth with PostgreSQL and Redis', () => {
       }),
     ).toEqual({ projectId: project.id, ownerId });
     expect(
+      await db.incidentProjectOwnership.findUnique({
+        where: { projectId: project.id },
+      }),
+    ).toEqual({ projectId: project.id, ownerId });
+    expect(
       await db.monitoringMonitorOwnership.findUnique({
         where: { monitorId: monitor.id },
       }),
@@ -346,6 +525,11 @@ describe('Auth with PostgreSQL and Redis', () => {
     ).rejects.toThrow('rollback');
     expect(
       await db.monitoringProjectOwnership.findUnique({
+        where: { projectId: project.id },
+      }),
+    ).toEqual({ projectId: project.id, ownerId });
+    expect(
+      await db.incidentProjectOwnership.findUnique({
         where: { projectId: project.id },
       }),
     ).toEqual({ projectId: project.id, ownerId });
@@ -369,6 +553,11 @@ describe('Auth with PostgreSQL and Redis', () => {
       }),
     ).toEqual({ projectId: project.id, ownerId: otherOwnerId });
     expect(
+      await db.incidentProjectOwnership.findUnique({
+        where: { projectId: project.id },
+      }),
+    ).toEqual({ projectId: project.id, ownerId: otherOwnerId });
+    expect(
       await db.monitoringMonitorOwnership.findUnique({
         where: { monitorId: monitor.id },
       }),
@@ -380,6 +569,11 @@ describe('Auth with PostgreSQL and Redis', () => {
       }),
     ).toBeNull();
     expect(
+      await db.incidentProjectOwnership.findUnique({
+        where: { projectId: otherProject.id },
+      }),
+    ).toBeNull();
+    expect(
       await db.monitoringMonitorOwnership.findUnique({
         where: { monitorId: monitor.id },
       }),
@@ -387,6 +581,7 @@ describe('Auth with PostgreSQL and Redis', () => {
     await db.$executeRaw`TRUNCATE TABLE projects.projects CASCADE`;
     expect(await db.monitoringProjectOwnership.count()).toBe(0);
     expect(await db.monitoringMonitorOwnership.count()).toBe(0);
+    expect(await db.incidentProjectOwnership.count()).toBe(0);
   });
 
   it('reads confirmed statuses and paginates history only for the current owner', async () => {

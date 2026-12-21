@@ -319,11 +319,17 @@ describe('checks with PostgreSQL and Redis', () => {
             where: { id: incident.id },
           });
           expect(closed.resolvedAt).not.toBeNull();
-          expect(await notifications.getWaitingCount()).toBe(2);
+          expect(
+            (await notifications.getWaiting()).filter(
+              (message) => message.data.incidentId === incident.id,
+            ),
+          ).toHaveLength(2);
         },
         { timeout: 10000, interval: 200 },
       );
-      const messages = await notifications.getWaiting();
+      const messages = (await notifications.getWaiting()).filter(
+        (message) => message.data.incidentId === incident.id,
+      );
       expect(messages.map((message) => message.name)).toEqual([
         'incident.opened',
         'incident.resolved',
@@ -347,7 +353,11 @@ describe('checks with PostgreSQL and Redis', () => {
       );
       expect(original).toBeDefined();
       await processIncident(original!.data, db, notifications);
-      expect(await notifications.getWaitingCount()).toBe(2);
+      expect(
+        (await notifications.getWaiting()).filter(
+          (message) => message.data.incidentId === incident.id,
+        ),
+      ).toHaveLength(2);
       expect(await db.incidentCheck.count({ where: { monitorId } })).toBe(
         completed.length,
       );
