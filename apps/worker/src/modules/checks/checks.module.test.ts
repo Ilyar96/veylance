@@ -75,7 +75,7 @@ describe('worker diagnostics', () => {
       { id: 'check-1', data: { correlationId: 'request-1' } },
       new Error('failed'),
     );
-    mocks.workers[1]!.emit('error', new Error('worker error'));
+    mocks.workers[0]!.emit('error', new Error('worker error'));
     const records = logs.map(
       (line) => JSON.parse(line) as Record<string, unknown>,
     );
@@ -91,14 +91,13 @@ describe('worker diagnostics', () => {
     );
   });
 
-  it('loads the stalled job correlation and reports lookup errors', async () => {
+  it('loads the stalled job correlation', async () => {
     mocks.queues[0]!.getJob.mockResolvedValue({
       data: { correlationId: 'request-2' },
     });
-    mocks.queues[1]!.getJob.mockRejectedValue(new Error('redis unavailable'));
+
     mocks.workers[0]!.emit('stalled', 'check-2');
-    mocks.workers[1]!.emit('stalled', 'event-2');
-    await vi.waitFor(() => expect(logs).toHaveLength(4));
+    await vi.waitFor(() => expect(logs).toHaveLength(2));
     const records = logs.map(
       (line) => JSON.parse(line) as Record<string, unknown>,
     );
@@ -108,11 +107,22 @@ describe('worker diagnostics', () => {
           jobId: 'check-2',
           correlationId: 'request-2',
         }),
-        expect.objectContaining({
-          jobId: 'event-2',
-          error: 'redis unavailable',
-        }),
       ]),
+    );
+  });
+
+  it('reports a stalled job lookup error', async () => {
+    mocks.queues[0]!.getJob.mockRejectedValue(new Error('redis unavailable'));
+    mocks.workers[0]!.emit('stalled', 'check-2');
+    await vi.waitFor(() => expect(logs).toHaveLength(2));
+    const records = logs.map(
+      (line) => JSON.parse(line) as Record<string, unknown>,
+    );
+    expect(records).toContainEqual(
+      expect.objectContaining({
+        jobId: 'check-2',
+        error: 'redis unavailable',
+      }),
     );
   });
 

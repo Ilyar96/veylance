@@ -4,6 +4,7 @@
 
 generator client {
   provider               = "prisma-client"
+  previewFeatures        = ["partialIndexes"]
   output                 = "../src/generated/prisma"
   runtime                = "nodejs"
   moduleFormat           = "esm"
@@ -158,4 +159,46 @@ model CheckConfirmation {
 
   @@map("check_confirmations")
   @@schema("monitoring")
+}
+
+model Incident {
+  id             String          @id @default(uuid()) @db.Uuid
+  monitorId      String          @map("monitor_id") @db.Uuid
+  projectId      String          @map("project_id") @db.Uuid
+  ownerId        String          @map("owner_id") @db.Uuid
+  monitorName    String          @map("monitor_name")
+  monitorUrl     String          @map("monitor_url")
+  reason         String
+  startedAt      DateTime        @map("started_at") @db.Timestamptz(3)
+  resolvedAt     DateTime?       @map("resolved_at") @db.Timestamptz(3)
+  acknowledgedAt DateTime?      @map("acknowledged_at") @db.Timestamptz(3)
+  acknowledgedBy String?         @map("acknowledged_by") @db.Uuid
+  events         IncidentEvent[]
+
+  @@unique([monitorId], where: raw("\"resolved_at\" IS NULL"), map: "incidents_one_open_per_monitor")
+  @@map("incidents")
+  @@schema("incidents")
+}
+
+model IncidentEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  incidentId String   @map("incident_id") @db.Uuid
+  incident   Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  type       String
+  data       Json
+  createdAt  DateTime @map("created_at") @db.Timestamptz(3)
+
+  @@index([incidentId, createdAt])
+  @@map("incident_events")
+  @@schema("incidents")
+}
+
+model IncidentCheck {
+  monitorId    String   @map("monitor_id") @db.Uuid
+  checkedAt    DateTime @map("checked_at") @db.Timestamptz(3)
+  notification Json?
+
+  @@id([monitorId, checkedAt])
+  @@map("processed_checks")
+  @@schema("incidents")
 }

@@ -4,7 +4,6 @@ import {
   type OnModuleDestroy,
 } from '@nestjs/common';
 import {
-  CheckCompletedSchema,
   QUEUE_NAMES,
   type CheckCompleted,
   type CheckJob,
@@ -15,7 +14,7 @@ import {
   createQueueConnection,
   QUEUE_PREFIX,
 } from '@veylance/observability';
-import { Queue, UnrecoverableError, Worker } from 'bullmq';
+import { Queue, Worker } from 'bullmq';
 import type { Env } from '../../config/env.js';
 import { processCheck } from './process-check.js';
 
@@ -28,7 +27,6 @@ class ChecksProcessor implements OnModuleDestroy {
   private readonly checks;
   private readonly events;
   private readonly worker;
-  private readonly eventsWorker;
 
   constructor(env: Env, logger: Logger) {
     this.connection = createQueueConnection(env.REDIS_URL, true);
@@ -73,29 +71,8 @@ class ChecksProcessor implements OnModuleDestroy {
         },
       },
     );
-    this.eventsWorker = new Worker<CheckCompleted>(
-      QUEUE_NAMES.EVENTS,
-      (job) => {
-        const event = CheckCompletedSchema.safeParse(job.data);
-        if (!event.success) throw new UnrecoverableError('Invalid event data');
-        logger.info(
-          {
-            jobId: job.id,
-            monitorId: event.data.monitorId,
-            status: event.data.status,
-            correlationId: event.data.correlationId,
-          },
-          'Check completed event received',
-        );
-        return Promise.resolve();
-      },
-      { connection: this.connection, prefix: QUEUE_PREFIX },
-    );
     this.worker.on('error', (error) =>
       logger.error({ error: error.message }, 'Checks worker error'),
-    );
-    this.eventsWorker.on('error', (error) =>
-      logger.error({ error: error.message }, 'Events worker error'),
     );
     this.worker.on('failed', (job, error) =>
       logger.error(
@@ -105,16 +82,6 @@ class ChecksProcessor implements OnModuleDestroy {
           error: error.message,
         },
         'Check job failed',
-      ),
-    );
-    this.eventsWorker.on('failed', (job, error) =>
-      logger.error(
-        {
-          jobId: job?.id,
-          correlationId: job?.data?.correlationId,
-          error: error.message,
-        },
-        'Event job failed',
       ),
     );
     this.worker.on('stalled', (jobId) => {
@@ -137,30 +104,10 @@ class ChecksProcessor implements OnModuleDestroy {
           ),
         );
     });
-    this.eventsWorker.on('stalled', (jobId) => {
-      logger.warn({ jobId }, 'Event job stalled');
-      void this.events
-        .getJob(jobId)
-        .then((job) =>
-          logger.warn(
-            { jobId, correlationId: job?.data?.correlationId },
-            'Stalled event job details',
-          ),
-        )
-        .catch((error: unknown) =>
-          logger.error(
-            {
-              jobId,
-              error: error instanceof Error ? error.message : String(error),
-            },
-            'Could not load stalled event job',
-          ),
-        );
-    });
   }
 
   async onModuleDestroy(): Promise<void> {
-    await Promise.all([this.worker.close(), this.eventsWorker.close()]);
+    await this.worker.close();
     await Promise.all([this.checks.close(), this.events.close()]);
     await this.db.$disconnect();
     this.connection.disconnect();

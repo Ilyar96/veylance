@@ -12,6 +12,15 @@ Compose-профиль `apps` собирает отдельные образы w
 
 В общей PostgreSQL транзакционные триггеры поддерживают в `monitoring` проекции владения проектами и мониторами независимо от проверок и доставки событий. Это инфраструктурная связь схем, подлежащая замене при разделении баз; см. [ADR 0007](adr/0007-monitoring-ownership-projection.md).
 
+Модуль [инцидентов](services/incidents.md) работает в worker и владеет собственной схемой. Его состояние меняется по подтверждённым проверкам:
+
+```mermaid
+stateDiagram-v2
+  [*] --> Нет_инцидента
+  Нет_инцидента --> Открыт: down
+  Открыт --> Нет_инцидента: up / degraded
+```
+
 ```mermaid
 flowchart LR
   M[Миграции] --> PG[(PostgreSQL)]
@@ -22,7 +31,10 @@ flowchart LR
   Worker -->|HTTP-проверка| Target[Целевой сайт]
   Worker -->|Результаты и состояние| PG
   Worker -->|check.completed| Events[(Redis: events)]
-  Events --> Logger[Потребитель событий]
+  Events --> Incidents[Модуль инцидентов]
+  Incidents -->|Инциденты и хронология| PG
+  Incidents -->|incident.opened / resolved| Notifications[(Redis: notifications)]
+  Notifications --> Logger[Временный потребитель]
 ```
 
 ## Архитектурные решения

@@ -14,6 +14,7 @@ import {
 import {
   type CheckCompleted,
   type CheckJob,
+  type IncidentEvent,
   QUEUE_NAMES,
 } from '@veylance/contracts';
 import { createPrismaClient, type PrismaClient } from '@veylance/db';
@@ -29,6 +30,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parseEnv } from '../src/config/env.js';
 import { processCheck } from '../src/modules/checks/process-check.js';
+import { processIncident } from '../src/modules/incidents/process-incident.js';
 
 const execute = promisify(execFile);
 const id = '550e8400-e29b-41d4-a716-446655440000';
@@ -269,6 +271,140 @@ describe('checks with PostgreSQL and Redis', () => {
       (await db.monitorState.findUnique({ where: { monitorId } }))?.status,
     ).toBe('down');
   }, 35000);
+
+  it('opens and resolves an incident after confirmed mock-target failure', async () => {
+    const monitorId = '550e8400-e29b-41d4-a716-446655440008';
+    const notificationConnection = createQueueConnection(
+      `redis://${redis.getHost()}:${redis.getMappedPort(6379)}`,
+      false,
+    );
+    const eventWorkerConnection = createQueueConnection(
+      `redis://${redis.getHost()}:${redis.getMappedPort(6379)}`,
+      true,
+    );
+    const notifications = new Queue<IncidentEvent>(QUEUE_NAMES.NOTIFICATIONS, {
+      connection: notificationConnection,
+      prefix: QUEUE_PREFIX,
+    });
+    const eventWorker = new Worker<CheckCompleted>(
+      QUEUE_NAMES.EVENTS,
+      (job) => processIncident(job.data, db, notifications),
+      { connection: eventWorkerConnection, prefix: QUEUE_PREFIX },
+    );
+    try {
+      await fetch(`http://127.0.0.1:${port}/control?mode=fail`, {
+        method: 'POST',
+      });
+      const down = await queue.add('check', data(monitorId, '/ok'), options);
+      await down.waitUntilFinished(queueEvents, 10000);
+      await vi.waitFor(
+        async () => {
+          expect(
+            await db.incident.count({ where: { monitorId, resolvedAt: null } }),
+          ).toBe(1);
+        },
+        { timeout: 30000, interval: 200 },
+      );
+      const incident = await db.incident.findFirstOrThrow({
+        where: { monitorId },
+      });
+      await fetch(`http://127.0.0.1:${port}/control?mode=normal`, {
+        method: 'POST',
+      });
+      const up = await queue.add('check', data(monitorId, '/ok'), options);
+      await up.waitUntilFinished(queueEvents, 10000);
+      await vi.waitFor(
+        async () => {
+          const closed = await db.incident.findUniqueOrThrow({
+            where: { id: incident.id },
+          });
+          expect(closed.resolvedAt).not.toBeNull();
+          expect(await notifications.getWaitingCount()).toBe(2);
+        },
+        { timeout: 10000, interval: 200 },
+      );
+      const messages = await notifications.getWaiting();
+      expect(messages.map((message) => message.name)).toEqual([
+        'incident.opened',
+        'incident.resolved',
+      ]);
+      const closed = await db.incident.findUniqueOrThrow({
+        where: { id: incident.id },
+      });
+      expect(messages[1]!.data.duration).toBe(
+        closed.resolvedAt!.getTime() - closed.startedAt.getTime(),
+      );
+      expect(
+        await db.incidentEvent.count({ where: { incidentId: incident.id } }),
+      ).toBe(2);
+      const completed = await db.incidentCheck.findMany({
+        where: { monitorId },
+        orderBy: { checkedAt: 'asc' },
+      });
+      const published = await events.getCompleted();
+      const original = published.find(
+        (job) => job.data.monitorId === monitorId && job.data.status === 'down',
+      );
+      expect(original).toBeDefined();
+      await processIncident(original!.data, db, notifications);
+      expect(await notifications.getWaitingCount()).toBe(2);
+      expect(await db.incidentCheck.count({ where: { monitorId } })).toBe(
+        completed.length,
+      );
+    } finally {
+      await fetch(`http://127.0.0.1:${port}/control?mode=normal`, {
+        method: 'POST',
+      });
+      await eventWorker.close();
+      await notifications.close();
+      notificationConnection.disconnect();
+      eventWorkerConnection.disconnect();
+    }
+  }, 50000);
+
+  it('republishes after a delivery failure and ignores older checks', async () => {
+    const monitorId = '550e8400-e29b-41d4-a716-446655440009';
+    const down: CheckCompleted = {
+      type: 'check.completed',
+      monitorId,
+      projectId: id,
+      ownerId: id,
+      monitorName: 'Site',
+      monitorUrl: 'https://example.com',
+      checkedAt: '2026-01-01T00:00:02.000Z',
+      status: 'down',
+      reason: 'status',
+      statusCode: 500,
+      duration: 10,
+      correlationId: 'test',
+    };
+    const add = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Redis unavailable'))
+      .mockResolvedValue(undefined);
+    await expect(processIncident(down, db, { add })).rejects.toThrow(
+      'Redis unavailable',
+    );
+    expect(await db.incident.count({ where: { monitorId } })).toBe(1);
+    await processIncident(down, db, { add });
+    expect(add).toHaveBeenCalledTimes(2);
+    expect(add.mock.calls[0]).toEqual(add.mock.calls[1]);
+    await processIncident(
+      {
+        ...down,
+        checkedAt: '2026-01-01T00:00:01.000Z',
+        status: 'up',
+        reason: null,
+        statusCode: 200,
+      },
+      db,
+      { add },
+    );
+    expect(
+      await db.incident.count({ where: { monitorId, resolvedAt: null } }),
+    ).toBe(1);
+    expect(add).toHaveBeenCalledTimes(2);
+  });
 
   it('does not retry malformed data', async () => {
     const job = await queue.add(

@@ -4,6 +4,7 @@ import { NestFactory } from '@nestjs/core';
 import { createLogger, createNestLogger } from '@veylance/observability';
 import { loadEnv } from './config/env.js';
 import { ChecksModule } from './modules/checks/checks.module.js';
+import { IncidentsModule } from './modules/incidents/incidents.module.js';
 import {
   OperationsModule,
   OperationsService,
@@ -17,6 +18,7 @@ async function bootstrap(): Promise<void> {
     imports: [
       OperationsModule.configure(env, logger),
       ChecksModule.configure(env, logger),
+      IncidentsModule.configure(env, logger),
     ],
   })
   class AppModule {}
