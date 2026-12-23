@@ -2,6 +2,35 @@ import { describe, expect, it } from 'vitest';
 import { parseEnv } from './env.js';
 
 describe('worker environment', () => {
+  it('only accepts secure Telegram origins or local non-production test servers', () => {
+    const base = {
+      DATABASE_URL: 'postgresql://localhost/db',
+      REDIS_URL: 'redis://localhost',
+    };
+    expect(parseEnv(base).TELEGRAM_API_BASE_URL).toBe(
+      'https://api.telegram.org',
+    );
+    expect(
+      parseEnv({ ...base, TELEGRAM_API_BASE_URL: 'http://127.0.0.1:1234' })
+        .TELEGRAM_API_BASE_URL,
+    ).toBe('http://127.0.0.1:1234');
+    for (const url of [
+      'invalid',
+      'http://example.com',
+      'https://example.com/path',
+    ]) {
+      expect(() => parseEnv({ ...base, TELEGRAM_API_BASE_URL: url })).toThrow(
+        /TELEGRAM_API_BASE_URL/,
+      );
+    }
+    expect(() =>
+      parseEnv({
+        ...base,
+        NODE_ENV: 'production',
+        TELEGRAM_API_BASE_URL: 'http://127.0.0.1:1234',
+      }),
+    ).toThrow(/TELEGRAM_API_BASE_URL/);
+  });
   it('parses valid settings and defaults', () => {
     expect(
       parseEnv({

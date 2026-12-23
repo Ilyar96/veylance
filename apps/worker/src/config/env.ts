@@ -22,6 +22,20 @@ const schema = z
         'Must be a Redis URL',
       ),
     WORKER_PORT: z.coerce.number().int().min(1).max(65535).default(3001),
+    TELEGRAM_BOT_TOKEN: z
+      .string()
+      .regex(/^[A-Za-z0-9_:-]*$/)
+      .default(''),
+    TELEGRAM_API_BASE_URL: z
+      .url()
+      .refine((value) => {
+        if (!URL.canParse(value)) return false;
+        const url = new URL(value);
+        return (
+          ['http:', 'https:'].includes(url.protocol) && url.origin === value
+        );
+      }, 'Must be an HTTP(S) origin')
+      .default('https://api.telegram.org'),
     SMTP_HOST: z.string().trim().min(1).default('127.0.0.1'),
     SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
     SMTP_FROM: z.email().default('notifications@veylance.test'),
@@ -96,6 +110,21 @@ const schema = z
     path: ['SMTP_USER'],
     message: 'SMTP_USER and SMTP_PASSWORD must be set together',
   })
+  .refine(
+    (env) => {
+      if (!URL.canParse(env.TELEGRAM_API_BASE_URL)) return false;
+      const url = new URL(env.TELEGRAM_API_BASE_URL);
+      return (
+        url.protocol === 'https:' ||
+        (env.NODE_ENV !== 'production' &&
+          ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
+      );
+    },
+    {
+      path: ['TELEGRAM_API_BASE_URL'],
+      message: 'Must use HTTPS except for a local test server',
+    },
+  )
   .refine(
     (env) =>
       env.NODE_ENV !== 'production' || env.SSRF_ALLOWED_HOSTS.length === 0,

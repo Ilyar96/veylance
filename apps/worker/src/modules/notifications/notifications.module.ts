@@ -20,6 +20,7 @@ import { Queue, Worker } from 'bullmq';
 import type { Env } from '../../config/env.js';
 import { createEmailSender } from './email.js';
 import { processNotification } from './process-notification.js';
+import { createTelegramSender, TelegramPollingService } from './telegram.js';
 
 type Logger = ReturnType<typeof createLogger>;
 type EmailCounter = ReturnType<typeof createEmailCounter>;
@@ -30,6 +31,7 @@ class NotificationsProcessor implements OnModuleDestroy {
   private readonly db;
   private readonly queue;
   private readonly worker;
+  private readonly telegram;
 
   constructor(env: Env, logger: Logger, counter: EmailCounter) {
     this.db = createPrismaClient({ connectionString: env.DATABASE_URL });
@@ -46,9 +48,18 @@ class NotificationsProcessor implements OnModuleDestroy {
       },
     });
     const send = createEmailSender(env, counter);
+    const sendTelegram = createTelegramSender(env);
+    this.telegram = new TelegramPollingService(
+      env,
+      this.db,
+      createQueueConnection(env.REDIS_URL, false),
+      logger,
+    );
+    this.telegram.start();
     this.worker = new Worker<DeliveryJob | TestJob | IncidentEvent>(
       QUEUE_NAMES.NOTIFICATIONS,
-      (job) => processNotification(job, this.db, this.queue, send),
+      (job) =>
+        processNotification(job, this.db, this.queue, send, sendTelegram),
       { connection: this.connection, prefix: QUEUE_PREFIX },
     );
     this.connection.on('error', () =>
@@ -75,6 +86,7 @@ class NotificationsProcessor implements OnModuleDestroy {
   }
 
   async onModuleDestroy() {
+    await this.telegram.close();
     await this.worker.close();
     await this.queue.close();
     this.connection.disconnect();

@@ -18,9 +18,10 @@ datasource db {
 }
 
 model NotificationProjectOwnership {
-  projectId String                @id @map("project_id") @db.Uuid
-  ownerId   String                @map("owner_id") @db.Uuid
-  channels  NotificationChannel[]
+  projectId          String                @id @map("project_id") @db.Uuid
+  ownerId            String                @map("owner_id") @db.Uuid
+  channels           NotificationChannel[]
+  telegramLinkTokens TelegramLinkToken[]
 
   @@unique([projectId, ownerId])
   @@map("project_ownership")
@@ -47,8 +48,26 @@ model NotificationChannel {
   verifiedAt     DateTime?                    @map("verified_at") @db.Timestamptz(3)
   createdAt      DateTime                     @default(now()) @map("created_at") @db.Timestamptz(3)
 
+  @@unique([projectId, ownerId], where: raw("\"type\" = 'telegram'"), map: "channels_one_telegram_per_project")
   @@index([projectId, ownerId, enabled])
   @@map("channels")
+  @@schema("notifications")
+}
+
+model TelegramLinkToken {
+  id        String                       @id @default(uuid()) @db.Uuid
+  projectId String                       @map("project_id") @db.Uuid
+  ownerId   String                       @map("owner_id") @db.Uuid
+  project   NotificationProjectOwnership @relation(fields: [projectId, ownerId], references: [projectId, ownerId], onDelete: Cascade, onUpdate: Restrict)
+  tokenHash String                       @unique @map("token_hash")
+  expiresAt DateTime                     @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime?                    @map("used_at") @db.Timestamptz(3)
+  chatId    String?                      @map("chat_id")
+  channelId String?                      @map("channel_id") @db.Uuid
+  createdAt DateTime                     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([ownerId, projectId, createdAt])
+  @@map("telegram_link_tokens")
   @@schema("notifications")
 }
 
@@ -230,7 +249,7 @@ model Incident {
   reason         String
   startedAt      DateTime        @map("started_at") @db.Timestamptz(3)
   resolvedAt     DateTime?       @map("resolved_at") @db.Timestamptz(3)
-  acknowledgedAt DateTime?      @map("acknowledged_at") @db.Timestamptz(3)
+  acknowledgedAt DateTime?       @map("acknowledged_at") @db.Timestamptz(3)
   acknowledgedBy String?         @map("acknowledged_by") @db.Uuid
   events         IncidentEvent[]
 

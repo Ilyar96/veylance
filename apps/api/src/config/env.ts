@@ -20,6 +20,14 @@ const schema = z.object({
       'Must be a Redis URL',
     ),
   API_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  TELEGRAM_BOT_TOKEN: z
+    .string()
+    .regex(/^[A-Za-z0-9_:-]*$/)
+    .default(''),
+  TELEGRAM_BOT_USERNAME: z
+    .string()
+    .regex(/^$|^[A-Za-z0-9_]{5,32}$/)
+    .default(''),
   LOG_LEVEL: z
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .default('info'),

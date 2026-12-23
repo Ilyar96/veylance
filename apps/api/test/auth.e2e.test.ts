@@ -14,6 +14,9 @@ import { createPrismaClient, type PrismaClient } from '@veylance/db';
 import {
   ProjectSchema,
   EmailChannelSchema,
+  TelegramChannelSchema,
+  TelegramLinkSchema,
+  TelegramLinkStatusSchema,
   MonitorSchema,
   IncidentSchema,
   IncidentTimelineEventSchema,
@@ -129,6 +132,8 @@ describe('Auth with PostgreSQL and Redis', () => {
       RATE_LIMIT_LOGIN_EMAIL: '3',
       MONITOR_LIMIT_PER_USER: '2',
       SWAGGER_ENABLED: 'true',
+      TELEGRAM_BOT_TOKEN: 'e2e-secret-token',
+      TELEGRAM_BOT_USERNAME: 'veylance_test_bot',
     });
     db = createPrismaClient({ connectionString: databaseUrl });
     redis = new Redis(redisUrl);
@@ -179,6 +184,32 @@ describe('Auth with PostgreSQL and Redis', () => {
     const auth = { Authorization: `Bearer ${token}` };
     await request(url).get(path).expect(401);
     await request(url).get(path).set(auth).expect(200, []);
+    const linkPath = `${path}/telegram/link`;
+    await request(url).post(linkPath).expect(401);
+    const configuredToken = env.TELEGRAM_BOT_TOKEN;
+    env.TELEGRAM_BOT_TOKEN = '';
+    try {
+      await request(url).post(linkPath).set(auth).expect(503);
+    } finally {
+      env.TELEGRAM_BOT_TOKEN = configuredToken;
+    }
+    const link = TelegramLinkSchema.parse(
+      (await request(url).post(linkPath).set(auth).expect(201)).body,
+    );
+    const startToken = new URL(link.url).searchParams.get('start');
+    expect(link.url).toMatch(/^https:\/\/t\.me\/veylance_test_bot\?start=/);
+    expect(startToken).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    const storedLink = await db.telegramLinkToken.findUniqueOrThrow({
+      where: { id: link.id },
+    });
+    expect(storedLink.tokenHash).not.toBe(startToken);
+    expect(storedLink.tokenHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(
+      TelegramLinkStatusSchema.parse(
+        (await request(url).get(`${linkPath}/${link.id}`).set(auth).expect(200))
+          .body,
+      ),
+    ).toEqual({ state: 'pending', channelId: null });
     await request(url)
       .post(path)
       .set(auth)
@@ -188,8 +219,53 @@ describe('Auth with PostgreSQL and Redis', () => {
     const created = EmailChannelSchema.parse(
       (await request(url).post(path).set(auth).send(input).expect(201)).body,
     );
+    const telegramChannel = await db.notificationChannel.create({
+      data: {
+        projectId: project.id,
+        ownerId,
+        type: 'telegram',
+        settings: { chatId: '123456' },
+        verifiedAt: new Date(),
+      },
+    });
+    const allChannels = z
+      .array(z.union([EmailChannelSchema, TelegramChannelSchema]))
+      .parse((await request(url).get(path).set(auth).expect(200)).body);
+    expect(allChannels).toHaveLength(2);
+    expect(allChannels).toEqual(
+      expect.arrayContaining([
+        created,
+        expect.objectContaining({ id: telegramChannel.id }),
+      ]),
+    );
+    await db.telegramLinkToken.update({
+      where: { id: link.id },
+      data: { usedAt: new Date(), channelId: telegramChannel.id },
+    });
+    expect(
+      TelegramLinkStatusSchema.parse(
+        (await request(url).get(`${linkPath}/${link.id}`).set(auth).expect(200))
+          .body,
+      ),
+    ).toEqual({ state: 'connected', channelId: telegramChannel.id });
+    const expiredLink = TelegramLinkSchema.parse(
+      (await request(url).post(linkPath).set(auth).expect(201)).body,
+    );
+    await db.telegramLinkToken.update({
+      where: { id: expiredLink.id },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+    expect(
+      TelegramLinkStatusSchema.parse(
+        (
+          await request(url)
+            .get(`${linkPath}/${expiredLink.id}`)
+            .set(auth)
+            .expect(200)
+        ).body,
+      ),
+    ).toEqual({ state: 'expired', channelId: null });
     const item = `/api/channels/${created.id}`;
-    await request(url).get(path).set(auth).expect(200, [created]);
     for (const enabled of [false, true]) {
       const result = await request(url)
         .patch(item)
@@ -217,6 +293,8 @@ describe('Auth with PostgreSQL and Redis', () => {
       ).body,
     ).accessToken;
     const other = { Authorization: `Bearer ${otherToken}` };
+    await request(url).get(`${linkPath}/${link.id}`).set(other).expect(404);
+    await request(url).post(linkPath).set(other).expect(404);
     await request(url).get(path).set(other).expect(404);
     await request(url).post(path).set(other).send(input).expect(404);
     await request(url)
@@ -227,6 +305,10 @@ describe('Auth with PostgreSQL and Redis', () => {
     await request(url).post(`${item}/test`).set(other).expect(404);
     await request(url).delete(item).set(other).expect(404);
     await request(url).delete(item).set(auth).expect(204);
+    await request(url)
+      .delete(`/api/channels/${telegramChannel.id}`)
+      .set(auth)
+      .expect(204);
     await request(url).get(path).set(auth).expect(200, []);
   });
 

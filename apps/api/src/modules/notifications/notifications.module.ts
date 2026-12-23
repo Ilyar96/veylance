@@ -37,7 +37,10 @@ export class NotificationsModule {
       module: NotificationsModule,
       controllers: [ChannelsController],
       providers: [
-        { provide: ChannelsService, useValue: new ChannelsService(db, queue) },
+        {
+          provide: ChannelsService,
+          useValue: new ChannelsService(db, queue, env),
+        },
         {
           provide: 'NOTIFICATIONS_CLEANUP',
           useValue: {

@@ -1,7 +1,9 @@
-import { NotFoundException } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
-  EmailChannelSchema,
+  NotificationChannelSchema,
+  TelegramLinkSchema,
+  TelegramLinkStatusSchema,
   TEST_JOB,
   type TestJob,
 } from '@veylance/contracts';
@@ -12,9 +14,10 @@ import {
 } from '@veylance/db';
 import { withJobCorrelation } from '@veylance/observability';
 import type { Queue } from 'bullmq';
+import type { Env } from '../../config/env.js';
 
 function toChannel(channel: NotificationChannel) {
-  return EmailChannelSchema.parse({
+  return NotificationChannelSchema.parse({
     id: channel.id,
     projectId: channel.projectId,
     type: channel.type,
@@ -30,6 +33,7 @@ export class ChannelsService {
   constructor(
     private readonly db: PrismaClient,
     private readonly queue: Queue<TestJob>,
+    private readonly env: Env,
   ) {}
 
   async list(ownerId: string, projectId: string) {
@@ -37,7 +41,6 @@ export class ChannelsService {
       where: { ownerId, projectId },
       select: {
         channels: {
-          where: { type: 'email' },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         },
       },
@@ -63,9 +66,66 @@ export class ChannelsService {
     }
   }
 
+  async createTelegramLink(ownerId: string, projectId: string) {
+    if (!this.env.TELEGRAM_BOT_TOKEN || !this.env.TELEGRAM_BOT_USERNAME)
+      throw new ServiceUnavailableException(
+        'Telegram linking is not configured',
+      );
+
+    const project = await this.db.notificationProjectOwnership.findFirst({
+      where: { ownerId, projectId },
+      select: { projectId: true },
+    });
+    if (!project) throw new NotFoundException();
+
+    const token = randomBytes(32).toString('base64url');
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+    let link: { id: string; expiresAt: Date };
+    try {
+      link = await this.db.telegramLinkToken.create({
+        data: {
+          ownerId,
+          projectId,
+          tokenHash: createHash('sha256').update(token).digest('hex'),
+          expiresAt,
+        },
+        select: { id: true, expiresAt: true },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2003'
+      )
+        throw new NotFoundException();
+      throw error;
+    }
+    return TelegramLinkSchema.parse({
+      id: link.id,
+      url: `https://t.me/${this.env.TELEGRAM_BOT_USERNAME}?start=${token}`,
+      expiresAt: link.expiresAt.toISOString(),
+    });
+  }
+
+  async telegramLinkStatus(ownerId: string, projectId: string, id: string) {
+    const link = await this.db.telegramLinkToken.findFirst({
+      where: { id, ownerId, projectId },
+      select: { expiresAt: true, usedAt: true, channelId: true },
+    });
+    if (!link) throw new NotFoundException();
+    const state = link.usedAt
+      ? 'connected'
+      : link.expiresAt.getTime() <= Date.now()
+        ? 'expired'
+        : 'pending';
+    return TelegramLinkStatusSchema.parse({
+      state,
+      channelId: link.channelId,
+    });
+  }
+
   async setEnabled(ownerId: string, id: string, enabled: boolean) {
     const [channel] = await this.db.notificationChannel.updateManyAndReturn({
-      where: { id, ownerId, type: 'email' },
+      where: { id, ownerId },
       data: { enabled, disabledReason: enabled ? null : 'manual' },
     });
     if (!channel) throw new NotFoundException();
@@ -81,7 +141,7 @@ export class ChannelsService {
 
   async test(ownerId: string, id: string) {
     const channel = await this.db.notificationChannel.findFirst({
-      where: { id, ownerId, type: 'email' },
+      where: { id, ownerId },
       select: { id: true },
     });
     if (!channel) throw new NotFoundException();

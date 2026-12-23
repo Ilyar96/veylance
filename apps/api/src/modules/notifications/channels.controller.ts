@@ -23,7 +23,10 @@ import {
   EmailChannelSchema,
   EmailSettingsSchema,
   ErrorResponseSchema,
+  NotificationChannelSchema,
   SetChannelEnabledSchema,
+  TelegramLinkSchema,
+  TelegramLinkStatusSchema,
 } from '@veylance/contracts';
 import { z } from 'zod';
 import { AccessTokenGuard, CurrentUser } from '../../common/access-token.js';
@@ -71,7 +74,7 @@ export class ChannelsController {
   @ApiParam({ name: 'projectId', format: 'uuid' })
   @ApiResponse({
     status: 200,
-    schema: openApiObject(z.array(EmailChannelSchema)),
+    schema: openApiObject(z.array(NotificationChannelSchema)),
   })
   list(
     @CurrentUser() owner: string,
@@ -92,10 +95,40 @@ export class ChannelsController {
     return this.channels.create(owner, project, body.email);
   }
 
+  @Post('projects/:projectId/channels/telegram/link')
+  @ApiParam({ name: 'projectId', format: 'uuid' })
+  @ApiResponse({ status: 201, schema: openApiObject(TelegramLinkSchema) })
+  @ApiResponse({
+    status: 503,
+    description: 'Telegram is not configured',
+    schema: openApiObject(ErrorResponseSchema),
+  })
+  createTelegramLink(
+    @CurrentUser() owner: string,
+    @Param('projectId', ParseUUIDPipe) project: string,
+  ) {
+    return this.channels.createTelegramLink(owner, project);
+  }
+
+  @Get('projects/:projectId/channels/telegram/link/:id')
+  @ApiParam({ name: 'projectId', format: 'uuid' })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiResponse({ status: 200, schema: openApiObject(TelegramLinkStatusSchema) })
+  telegramLinkStatus(
+    @CurrentUser() owner: string,
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.channels.telegramLinkStatus(owner, project, id);
+  }
+
   @Patch('channels/:id')
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiBody({ schema: openApiObject(SetEnabledDto.schema) })
-  @ApiResponse({ status: 200, schema: openApiObject(EmailChannelSchema) })
+  @ApiResponse({
+    status: 200,
+    schema: openApiObject(NotificationChannelSchema),
+  })
   update(
     @CurrentUser() owner: string,
     @Param('id', ParseUUIDPipe) id: string,

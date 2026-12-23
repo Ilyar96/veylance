@@ -16,6 +16,32 @@ export const EmailChannelSchema = z.strictObject({
   verifiedAt: IsoDateTimeSchema.nullable(),
   createdAt: IsoDateTimeSchema,
 });
+export const TelegramSettingsSchema = z.strictObject({
+  chatId: z.string().regex(/^-?\d+$/),
+});
+export const TelegramChannelSchema = z.strictObject({
+  id: IdSchema,
+  projectId: IdSchema,
+  type: z.literal('telegram'),
+  settings: TelegramSettingsSchema,
+  enabled: z.boolean(),
+  disabledReason: z.string().nullable(),
+  verifiedAt: IsoDateTimeSchema.nullable(),
+  createdAt: IsoDateTimeSchema,
+});
+export const NotificationChannelSchema = z.discriminatedUnion('type', [
+  EmailChannelSchema,
+  TelegramChannelSchema,
+]);
+export const TelegramLinkSchema = z.strictObject({
+  id: IdSchema,
+  url: z.url(),
+  expiresAt: IsoDateTimeSchema,
+});
+export const TelegramLinkStatusSchema = z.strictObject({
+  state: z.enum(['pending', 'connected', 'expired']),
+  channelId: IdSchema.nullable(),
+});
 
 export const DELIVERY_JOB = 'notification.deliver';
 export const TEST_JOB = 'notification.test';
