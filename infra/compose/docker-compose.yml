@@ -105,6 +105,11 @@ services:
       DATABASE_URL: ${COMPOSE_DATABASE_URL:-}
       REDIS_URL: ${COMPOSE_REDIS_URL:-}
       WORKER_PORT: ${WORKER_PORT:-3001}
+      SMTP_HOST: ${COMPOSE_SMTP_HOST:-mailpit}
+      SMTP_PORT: ${COMPOSE_SMTP_PORT:-1025}
+      SMTP_FROM: ${SMTP_FROM:-notifications@veylance.test}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       NODE_ENV: ${NODE_ENV:-production}
       SSRF_ALLOWED_HOSTS: ${SSRF_ALLOWED_HOSTS:-}

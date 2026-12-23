@@ -12,7 +12,15 @@
 | `incidents`     | Модуль инцидентов             |
 | `notifications` | Модуль уведомлений            |
 
-Схемы созданы миграцией `20261205120000_init_module_schemas` через `CREATE SCHEMA IF NOT EXISTS`: Prisma не создаёт схемы, в которых нет моделей. Таблицы `auth` описаны миграцией `20261205170000_auth_users`, таблицы проектов и мониторов — `20261206082145_projects` и `20261206083010_monitors`, таблицы результатов — `20261206100813_check_results` и `20261206100956_deleted_monitors`. Подтверждение проверок добавлено миграциями `20261206103553_confirm_checks`, `20261206103825_check_execution_identity` и `20261206104329_monitor_config_revision`. Таблицы инцидентов добавлены миграцией `20261221110535_incidents`; в схеме `notifications` моделей пока нет.
+Схемы созданы миграцией `20261205120000_init_module_schemas` через `CREATE SCHEMA IF NOT EXISTS`: Prisma не создаёт схемы, в которых нет моделей. Таблицы `auth` описаны миграцией `20261205170000_auth_users`, таблицы проектов и мониторов — `20261206082145_projects` и `20261206083010_monitors`, таблицы результатов — `20261206100813_check_results` и `20261206100956_deleted_monitors`. Подтверждение проверок добавлено миграциями `20261206103553_confirm_checks`, `20261206103825_check_execution_identity` и `20261206104329_monitor_config_revision`. Таблицы инцидентов добавлены миграцией `20261221110535_incidents`.
+
+## Уведомления
+
+Миграции `20261223082300_notifications` и `20261223082307_notification_project_ownership` создают таблицы и синхронизацию владельцев. По аналогии с [проекцией инцидентов](adr/0008-incident-project-ownership.md) триггеры поддерживают `notifications.project_ownership` в транзакции проекта. Начальная загрузка блокирует запись в исходную таблицу. Составной внешний ключ `channels(project_id, owner_id)` ссылается только на локальную проекцию. При удалении проекта или смене владельца старые каналы удаляются каскадно.
+
+`channels` хранит UUID, тип (`email` или `telegram`), настройки JSONB, флаг активности, причину отключения, время подтверждения и создания. Индекс `(project_id, owner_id, enabled)` обслуживает выборку для рассылки. Реализована только отправка email.
+
+`deliveries` сохраняет историю независимо от удаления канала: UUID, `channel_id`, `incident_id`, `event_type`, `status` (`sending`, `sent`, `failed`), `attempts`, `last_error`, `sent_at`. Уникальный индекс `(incident_id, channel_id, event_type)` защищает от повторов. Для теста `incident_id` равен `NULL`, ключ повтора — UUID теста в `id`. См. [гарантии доставки](EVENTS.md#очередь-notifications).
 
 ## Auth
 

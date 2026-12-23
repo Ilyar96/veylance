@@ -1,4 +1,13 @@
-import { collectDefaultMetrics, Registry } from 'prom-client';
+import { collectDefaultMetrics, Counter, Registry } from 'prom-client';
+
+export function createEmailCounter(registry: Registry) {
+  return new Counter({
+    name: 'veylance_email_attempts_total',
+    help: 'SMTP send attempts by outcome',
+    labelNames: ['outcome'] as const,
+    registers: [registry],
+  });
+}
 
 export function createMetrics(): Registry {
   const registry = new Registry();

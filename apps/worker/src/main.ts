@@ -1,10 +1,16 @@
 import 'reflect-metadata';
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { createLogger, createNestLogger } from '@veylance/observability';
+import {
+  createEmailCounter,
+  createMetrics,
+  createLogger,
+  createNestLogger,
+} from '@veylance/observability';
 import { loadEnv } from './config/env.js';
 import { ChecksModule } from './modules/checks/checks.module.js';
 import { IncidentsModule } from './modules/incidents/incidents.module.js';
+import { NotificationsModule } from './modules/notifications/notifications.module.js';
 import {
   OperationsModule,
   OperationsService,
@@ -14,11 +20,13 @@ import {
 async function bootstrap(): Promise<void> {
   const env = loadEnv();
   const logger = createLogger(env.LOG_LEVEL);
+  const metrics = createMetrics();
   @Module({
     imports: [
-      OperationsModule.configure(env, logger),
+      OperationsModule.configure(env, logger, metrics),
       ChecksModule.configure(env, logger),
       IncidentsModule.configure(env, logger),
+      NotificationsModule.configure(env, logger, createEmailCounter(metrics)),
     ],
   })
   class AppModule {}

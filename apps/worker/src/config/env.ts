@@ -22,6 +22,11 @@ const schema = z
         'Must be a Redis URL',
       ),
     WORKER_PORT: z.coerce.number().int().min(1).max(65535).default(3001),
+    SMTP_HOST: z.string().trim().min(1).default('127.0.0.1'),
+    SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
+    SMTP_FROM: z.email().default('notifications@veylance.test'),
+    SMTP_USER: z.string().optional(),
+    SMTP_PASSWORD: z.string().optional(),
     CHECK_CONCURRENCY: z.coerce.number().int().positive().default(10),
     CHECK_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(100),
     CHECK_RATE_LIMIT_DURATION_MS: z.coerce
@@ -86,6 +91,10 @@ const schema = z
       .transform((hosts) =>
         hosts.map((host) => new URL(`http://${host}`).hostname),
       ),
+  })
+  .refine((env) => Boolean(env.SMTP_USER) === Boolean(env.SMTP_PASSWORD), {
+    path: ['SMTP_USER'],
+    message: 'SMTP_USER and SMTP_PASSWORD must be set together',
   })
   .refine(
     (env) =>

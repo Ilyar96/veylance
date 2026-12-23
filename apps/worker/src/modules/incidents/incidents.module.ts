@@ -4,7 +4,6 @@ import {
   type OnModuleDestroy,
 } from '@nestjs/common';
 import {
-  IncidentEventSchema,
   QUEUE_NAMES,
   type CheckCompleted,
   type IncidentEvent,
@@ -15,7 +14,7 @@ import {
   createQueueConnection,
   QUEUE_PREFIX,
 } from '@veylance/observability';
-import { Queue, UnrecoverableError, Worker } from 'bullmq';
+import { Queue, Worker } from 'bullmq';
 import type { Env } from '../../config/env.js';
 import { processIncident } from './process-incident.js';
 
@@ -27,7 +26,6 @@ class IncidentsProcessor implements OnModuleDestroy {
   private readonly db;
   private readonly notifications;
   private readonly eventsWorker;
-  private readonly notificationsWorker;
 
   constructor(env: Env, logger: Logger) {
     this.connection = createQueueConnection(env.REDIS_URL, true);
@@ -57,53 +55,26 @@ class IncidentsProcessor implements OnModuleDestroy {
       (job) => processIncident(job.data, this.db, this.notifications),
       { connection: this.connection, prefix: QUEUE_PREFIX },
     );
-    this.notificationsWorker = new Worker<IncidentEvent>(
-      QUEUE_NAMES.NOTIFICATIONS,
-      (job) => {
-        const event = IncidentEventSchema.safeParse(job.data);
-        if (!event.success)
-          throw new UnrecoverableError('Invalid notification data');
-        logger.info(
-          {
-            jobId: job.id,
-            incidentId: event.data.incidentId,
-            type: event.data.type,
-            correlationId: event.data.correlationId,
-          },
-          'Incident notification received',
-        );
-        return Promise.resolve();
-      },
-      { connection: this.connection, prefix: QUEUE_PREFIX },
+    this.eventsWorker.on('error', (error) =>
+      logger.error({ error: error.message }, 'Events worker error'),
     );
-    for (const [worker, name] of [
-      [this.eventsWorker, 'Events'],
-      [this.notificationsWorker, 'Notifications'],
-    ] as const) {
-      worker.on('error', (error) =>
-        logger.error({ error: error.message }, `${name} worker error`),
-      );
-      worker.on('failed', (job, error) =>
-        logger.error(
-          {
-            jobId: job?.id,
-            correlationId: job?.data?.correlationId,
-            error: error.message,
-          },
-          `${name} job failed`,
-        ),
-      );
-      worker.on('stalled', (jobId) =>
-        logger.warn({ jobId }, `${name} job stalled`),
-      );
-    }
+    this.eventsWorker.on('failed', (job, error) =>
+      logger.error(
+        {
+          jobId: job?.id,
+          correlationId: job?.data?.correlationId,
+          error: error.message,
+        },
+        'Events job failed',
+      ),
+    );
+    this.eventsWorker.on('stalled', (jobId) =>
+      logger.warn({ jobId }, 'Events job stalled'),
+    );
   }
 
   async onModuleDestroy(): Promise<void> {
-    await Promise.all([
-      this.eventsWorker.close(),
-      this.notificationsWorker.close(),
-    ]);
+    await this.eventsWorker.close();
     await this.notifications.close();
     await this.db.$disconnect();
     this.connection.disconnect();

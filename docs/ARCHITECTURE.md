@@ -36,8 +36,15 @@ flowchart LR
   Events --> Incidents[Модуль инцидентов]
   Incidents -->|Инциденты и хронология| PG
   Incidents -->|incident.opened / resolved| Notifications[(Redis: notifications)]
-  Notifications --> Logger[Временный потребитель]
+  API -->|Каналы проекта| PG
+  API -->|notification.test| Notifications
+  Notifications --> Sender[Модуль уведомлений]
+  Sender -->|notification.deliver| Notifications
+  Sender -->|Учёт доставок| PG
+  Sender --> SMTP
 ```
+
+Модуль [уведомлений](services/notifications.md) в API и worker использует только схему `notifications`. Владение проектами синхронизируется триггерами общей БД, как для инцидентов. Удаление проекта или смена владельца удаляет его каналы; подробности — в [модели данных](DATA-MODEL.md#уведомления).
 
 ## Архитектурные решения
 

@@ -22,6 +22,7 @@ import { OperationsModule } from './modules/operations/operations.module.js';
 import { ProjectsModule } from './modules/projects/projects.module.js';
 import { MonitoringModule } from './modules/monitoring/monitoring.module.js';
 import { IncidentsModule } from './modules/incidents/incidents.module.js';
+import { NotificationsModule } from './modules/notifications/notifications.module.js';
 import { CHECKS_QUEUE } from './modules/monitoring/scheduler.service.js';
 import { configureBullBoard } from './modules/monitoring/bull-board.js';
 
@@ -38,6 +39,7 @@ export async function createApp(
       ProjectsModule.configure(env),
       MonitoringModule.configure(env, logger),
       IncidentsModule.configure(env),
+      NotificationsModule.configure(env, logger),
       ThrottlerModule.forRoot({
         ...rateLimitOptions(env),
         storage: new ThrottlerStorageRedisService(env.REDIS_URL, {

@@ -13,6 +13,7 @@ import {
 import { createPrismaClient, type PrismaClient } from '@veylance/db';
 import {
   ProjectSchema,
+  EmailChannelSchema,
   MonitorSchema,
   IncidentSchema,
   IncidentTimelineEventSchema,
@@ -166,6 +167,68 @@ describe('Auth with PostgreSQL and Redis', () => {
       .expect(201);
     return UserSchema.parse(response.body).id;
   }
+
+  it('manages email channels only for their project owner', async () => {
+    if (!db) throw new Error('Test database unavailable');
+    const ownerId = await register();
+    const token = tokenSchema.parse((await login()).body).accessToken;
+    const project = await db.project.create({
+      data: { ownerId, name: 'Channels' },
+    });
+    const path = `/api/projects/${project.id}/channels`;
+    const auth = { Authorization: `Bearer ${token}` };
+    await request(url).get(path).expect(401);
+    await request(url).get(path).set(auth).expect(200, []);
+    await request(url)
+      .post(path)
+      .set(auth)
+      .send({ email: 'not-an-email' })
+      .expect(400);
+    const input = { email: 'owner@example.com' };
+    const created = EmailChannelSchema.parse(
+      (await request(url).post(path).set(auth).send(input).expect(201)).body,
+    );
+    const item = `/api/channels/${created.id}`;
+    await request(url).get(path).set(auth).expect(200, [created]);
+    for (const enabled of [false, true]) {
+      const result = await request(url)
+        .patch(item)
+        .set(auth)
+        .send({ enabled })
+        .expect(200);
+      expect(result.body).toMatchObject({
+        enabled,
+        disabledReason: enabled ? null : 'manual',
+      });
+    }
+    await request(url).post(`${item}/test`).set(auth).expect(202);
+    const otherCredentials = { ...credentials, email: 'other@example.com' };
+    await request(url)
+      .post('/api/auth/register')
+      .send(otherCredentials)
+      .expect(201);
+    const otherToken = tokenSchema.parse(
+      (
+        await request(url)
+          .post('/api/auth/login')
+          .set('X-Veylance-Request', '1')
+          .send(otherCredentials)
+          .expect(200)
+      ).body,
+    ).accessToken;
+    const other = { Authorization: `Bearer ${otherToken}` };
+    await request(url).get(path).set(other).expect(404);
+    await request(url).post(path).set(other).send(input).expect(404);
+    await request(url)
+      .patch(item)
+      .set(other)
+      .send({ enabled: false })
+      .expect(404);
+    await request(url).post(`${item}/test`).set(other).expect(404);
+    await request(url).delete(item).set(other).expect(404);
+    await request(url).delete(item).set(auth).expect(204);
+    await request(url).get(path).set(auth).expect(200, []);
+  });
 
   it('protects incident routes, paginates and acknowledges exactly once', async () => {
     if (!db) throw new Error('Test database unavailable');

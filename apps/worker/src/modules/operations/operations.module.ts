@@ -17,12 +17,12 @@ const SERVICE = Symbol('SERVICE');
 
 class OperationsService implements OnModuleDestroy {
   private readonly health: HealthChecks;
-  private readonly metrics = createMetrics();
   private readonly server: Server;
 
   constructor(
     env: Env,
     private readonly logger: Logger,
+    private readonly metrics: ReturnType<typeof createMetrics>,
   ) {
     this.health = new HealthChecks(env.DATABASE_URL, env.REDIS_URL, logger);
     const middleware = correlationMiddleware(logger);
@@ -85,11 +85,18 @@ class OperationsService implements OnModuleDestroy {
 
 @Module({})
 export class OperationsModule {
-  static configure(env: Env, logger: Logger): DynamicModule {
+  static configure(
+    env: Env,
+    logger: Logger,
+    metrics: ReturnType<typeof createMetrics>,
+  ): DynamicModule {
     return {
       module: OperationsModule,
       providers: [
-        { provide: SERVICE, useValue: new OperationsService(env, logger) },
+        {
+          provide: SERVICE,
+          useValue: new OperationsService(env, logger, metrics),
+        },
       ],
       exports: [SERVICE],
     };

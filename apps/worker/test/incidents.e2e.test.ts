@@ -8,6 +8,8 @@ import {
 } from '@testcontainers/postgresql';
 import {
   QUEUE_NAMES,
+  DELIVERY_JOB,
+  type DeliveryJob,
   type CheckCompleted,
   type IncidentEvent,
 } from '@veylance/contracts';
@@ -15,7 +17,8 @@ import { createPrismaClient, type PrismaClient } from '@veylance/db';
 import { createQueueConnection, QUEUE_PREFIX } from '@veylance/observability';
 import { Queue } from 'bullmq';
 import { GenericContainer, type StartedTestContainer } from 'testcontainers';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { processNotification } from '../src/modules/notifications/process-notification.js';
 import { processIncident } from '../src/modules/incidents/process-incident.js';
 
 const execute = promisify(execFile);
@@ -93,6 +96,90 @@ describe('incident state machine with PostgreSQL and Redis', () => {
       correlationId: 'incident-test',
     };
   }
+
+  it('fans out only to active channels and deduplicates persisted sends after Redis removal', async () => {
+    const project = await db.project.create({
+      data: { name: 'Mail', ownerId },
+    });
+    const channels = await Promise.all(
+      [true, true, false].map((enabled, i) =>
+        db.notificationChannel.create({
+          data: {
+            projectId: project.id,
+            ownerId,
+            type: 'email',
+            enabled,
+            settings: { email: `site${i}@example.com` },
+          },
+        }),
+      ),
+    );
+    const incidentId = randomUUID();
+    const event: IncidentEvent = {
+      monitorId: randomUUID(),
+      monitorName: 'Site',
+      monitorUrl: 'https://example.com',
+      correlationId: 'mail',
+      type: 'incident.opened',
+      incidentId,
+      projectId: project.id,
+      ownerId,
+      startedAt: new Date().toISOString(),
+      resolvedAt: null,
+      duration: null,
+      reason: 'status',
+    };
+    const job = { name: event.type, data: event };
+    const queue = new Queue<DeliveryJob>(QUEUE_NAMES.NOTIFICATIONS, {
+      connection,
+      prefix: QUEUE_PREFIX,
+    });
+    const send = vi.fn(async () => {});
+    try {
+      await processNotification(job, db, queue, send);
+      const ids = channels.map(
+        (channel) => `${incidentId}-${channel.id}-${event.type}`,
+      );
+      const [first, second, disabled] = await Promise.all(
+        ids.map((id) => queue.getJob(id)),
+      );
+      expect(disabled).toBeUndefined();
+      if (!first?.id || !second) throw new Error('Missing deliveries');
+      expect(first.name).toBe(DELIVERY_JOB);
+      await db.notificationChannel.update({
+        where: { id: second.data.channelId },
+        data: { enabled: false },
+      });
+      await processNotification(second, db, queue, send);
+      expect(send).not.toHaveBeenCalled();
+      send.mockRejectedValueOnce(new Error('SMTP unavailable'));
+      await expect(processNotification(first, db, queue, send)).rejects.toThrow(
+        'SMTP delivery failed',
+      );
+      await processNotification(first, db, queue, send);
+      await first.remove();
+      await processNotification(job, db, queue, send);
+      const duplicate = await queue.getJob(first.id);
+      if (!duplicate) throw new Error('Missing duplicate');
+      await processNotification(duplicate, db, queue, send);
+      expect(send).toHaveBeenCalledTimes(2);
+      const deliveries = await db.notificationDelivery.findMany({
+        where: { incidentId },
+      });
+      expect(deliveries).toMatchObject([
+        {
+          status: 'sent',
+          attempts: 2,
+          lastError: null,
+        },
+      ]);
+      expect(deliveries[0]?.sentAt).toBeInstanceOf(Date);
+      await second.remove();
+      await duplicate.remove();
+    } finally {
+      await queue.close();
+    }
+  });
 
   it('creates and resolves separate incidents during flapping', async () => {
     const monitorId = randomUUID();

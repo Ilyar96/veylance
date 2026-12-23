@@ -17,6 +17,65 @@ datasource db {
   schemas  = ["auth", "projects", "monitoring", "incidents", "notifications"]
 }
 
+model NotificationProjectOwnership {
+  projectId String                @id @map("project_id") @db.Uuid
+  ownerId   String                @map("owner_id") @db.Uuid
+  channels  NotificationChannel[]
+
+  @@unique([projectId, ownerId])
+  @@map("project_ownership")
+  @@schema("notifications")
+}
+
+enum ChannelType {
+  email
+  telegram
+
+  @@map("channel_type")
+  @@schema("notifications")
+}
+
+model NotificationChannel {
+  id             String                       @id @default(uuid()) @db.Uuid
+  projectId      String                       @map("project_id") @db.Uuid
+  ownerId        String                       @map("owner_id") @db.Uuid
+  project        NotificationProjectOwnership @relation(fields: [projectId, ownerId], references: [projectId, ownerId], onDelete: Cascade, onUpdate: Restrict)
+  type           ChannelType
+  settings       Json
+  enabled        Boolean                      @default(true)
+  disabledReason String?                      @map("disabled_reason")
+  verifiedAt     DateTime?                    @map("verified_at") @db.Timestamptz(3)
+  createdAt      DateTime                     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([projectId, ownerId, enabled])
+  @@map("channels")
+  @@schema("notifications")
+}
+
+enum DeliveryStatus {
+  sending
+  sent
+  failed
+
+  @@map("delivery_status")
+  @@schema("notifications")
+}
+
+model NotificationDelivery {
+  id         String         @id @default(uuid()) @db.Uuid
+  channelId  String         @map("channel_id") @db.Uuid
+  incidentId String?        @map("incident_id") @db.Uuid
+  eventType  String         @map("event_type")
+  status     DeliveryStatus
+  attempts   Int            @default(1)
+  lastError  String?        @map("last_error")
+  sentAt     DateTime?      @map("sent_at") @db.Timestamptz(3)
+
+  @@unique([incidentId, channelId, eventType])
+  @@map("deliveries")
+  @@schema("notifications")
+}
+
 model User {
   id            String         @id @default(uuid()) @db.Uuid
   email         String         @unique
