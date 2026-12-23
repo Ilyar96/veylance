@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { expect, test } from '@playwright/test';
+import { expect, test, type APIRequestContext } from '@playwright/test';
 import { createMonitor, createProject, noOverflow, register } from './helpers';
 
 // Порт mock-target не опубликован на хосте, поэтому по умолчанию команда
@@ -34,17 +34,62 @@ function setTargetMode(mode: 'fail' | 'normal') {
   );
 }
 
+async function waitForMail(
+  request: APIRequestContext,
+  email: string,
+  subject: string,
+) {
+  const mailpit = process.env.MAILPIT_BASE_URL ?? 'http://127.0.0.1:8025';
+  await expect
+    .poll(
+      async () => {
+        const response = await request.get(`${mailpit}/api/v1/search`, {
+          params: { query: `to:${email}` },
+        });
+        if (!response.ok())
+          throw new Error(`Mailpit HTTP ${response.status()}`);
+        const body: unknown = await response.json();
+        if (
+          !body ||
+          typeof body !== 'object' ||
+          !('messages' in body) ||
+          !Array.isArray(body.messages)
+        )
+          throw new Error('Invalid Mailpit response');
+        return body.messages.some(
+          (message: unknown) =>
+            typeof message === 'object' &&
+            message !== null &&
+            'Subject' in message &&
+            message.Subject === subject,
+        );
+      },
+      { timeout: 180_000, intervals: [1000, 3000, 5000] },
+    )
+    .toBe(true);
+}
+
 test.afterEach(() => {
   setTargetMode('normal');
 });
 
-test('сбой цели открывает инцидент, подтверждение и восстановление закрывают его', async ({
-  page,
-}) => {
-  test.setTimeout(420_000);
+test('уведомления и жизненный цикл инцидента', async ({ page, request }) => {
+  test.setTimeout(480_000);
   setTargetMode('normal');
-  await register(page);
+  const email = await register(page);
   await createProject(page);
+  await page.getByRole('link', { name: 'Настройки' }).first().click();
+  await page.getByRole('button', { name: 'Добавить email' }).click();
+  await page.getByRole('textbox', { name: 'Email', exact: true }).fill(email);
+  await page.getByRole('button', { name: 'Добавить', exact: true }).click();
+  await expect(page.getByText(email).locator('visible=true')).toBeVisible();
+  await page.getByRole('button', { name: 'Тестовая отправка' }).click();
+  await expect(
+    page.getByText('Тестовое сообщение поставлено в очередь.'),
+  ).toBeVisible();
+  await waitForMail(request, email, 'Veylance: тестовое уведомление');
+  await noOverflow(page);
+  await page.getByRole('link', { name: 'Мониторы' }).first().click();
   await createMonitor(page);
   await page.getByRole('link', { name: 'Тестовый монитор' }).first().click();
   await expect(page.getByText('Доступен').first()).toBeVisible({
@@ -57,6 +102,7 @@ test('сбой цели открывает инцидент, подтвержд�
   await expect(page.getByText('Открытый инцидент')).toBeVisible({
     timeout: 180_000,
   });
+  await waitForMail(request, email, 'Veylance: инцидент открыт');
   await noOverflow(page);
 
   await page

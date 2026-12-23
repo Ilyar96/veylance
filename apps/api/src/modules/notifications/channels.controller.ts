@@ -25,6 +25,7 @@ import {
   ErrorResponseSchema,
   NotificationChannelSchema,
   SetChannelEnabledSchema,
+  TelegramAvailabilitySchema,
   TelegramLinkSchema,
   TelegramLinkStatusSchema,
 } from '@veylance/contracts';
@@ -69,6 +70,15 @@ export class ChannelsController {
   constructor(
     @Inject(ChannelsService) private readonly channels: ChannelsService,
   ) {}
+
+  @Get('channels/telegram/availability')
+  @ApiResponse({
+    status: 200,
+    schema: openApiObject(TelegramAvailabilitySchema),
+  })
+  telegramAvailability() {
+    return this.channels.telegramAvailability();
+  }
 
   @Get('projects/:projectId/channels')
   @ApiParam({ name: 'projectId', format: 'uuid' })

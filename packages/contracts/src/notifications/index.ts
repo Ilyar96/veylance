@@ -6,6 +6,9 @@ export const EmailSettingsSchema = z.strictObject({
   email: z.email().max(254),
 });
 export const SetChannelEnabledSchema = z.strictObject({ enabled: z.boolean() });
+export const TelegramAvailabilitySchema = z.strictObject({
+  available: z.boolean(),
+});
 export const EmailChannelSchema = z.strictObject({
   id: IdSchema,
   projectId: IdSchema,

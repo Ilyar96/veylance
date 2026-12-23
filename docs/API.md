@@ -64,6 +64,7 @@
 
 | Метод и путь                                              | Результат                                                       |
 | --------------------------------------------------------- | --------------------------------------------------------------- |
+| `GET /api/channels/telegram/availability`                 | 200, `{"available":true}` при наличии токена и имени бота       |
 | `GET /api/projects/:projectId/channels`                   | 200, массив email- и Telegram-каналов от старых к новым         |
 | `POST /api/projects/:projectId/channels`                  | `{"email":"alerts@example.com"}` → 201, включённый email-канал  |
 | `POST /api/projects/:projectId/channels/telegram/link`    | 201, одноразовая ссылка привязки и идентификатор ожидания       |
@@ -72,7 +73,7 @@
 | `DELETE /api/channels/:id`                                | 204 без тела                                                    |
 | `POST /api/channels/:id/test`                             | 202 без тела: запрос принят очередью, не подтверждение доставки |
 
-Ответ email-канала содержит `settings.email`; Telegram-канал — `settings.chatId`. Оба ответа также содержат `id`, `projectId`, `type`, `enabled`, `disabledReason` (`manual` при ручном отключении, иначе `null`), `verifiedAt` и `createdAt`. Email-адрес не подтверждается (`verifiedAt: null`); привязанный Telegram-чат подтверждён (`verifiedAt` задан). Отключение останавливает уведомления об инцидентах, но не явную тестовую отправку. Для Telegram требуется заданный `TELEGRAM_BOT_TOKEN` и `TELEGRAM_BOT_USERNAME`; иначе создание ссылки возвращает 503. Подробности — в [описании уведомлений](services/notifications.md).
+Ответ email-канала содержит `settings.email`; Telegram-канал — `settings.chatId`. Оба ответа также содержат `id`, `projectId`, `type`, `enabled`, `disabledReason` (`manual` при ручном отключении, `SMTP_RECIPIENT_REJECTED` или `TELEGRAM_CHAT_UNAVAILABLE` при отказе получателя, иначе `null`), `verifiedAt` и `createdAt`. Email-адрес не подтверждается (`verifiedAt: null`); привязанный Telegram-чат подтверждён (`verifiedAt` задан). Отключение останавливает уведомления об инцидентах, но не явную тестовую отправку. Для Telegram требуется заданный `TELEGRAM_BOT_TOKEN` и `TELEGRAM_BOT_USERNAME`; иначе создание ссылки возвращает 503. Подробности — в [описании уведомлений](services/notifications.md).
 
 Ответ создания содержит `id`, `url` и `expiresAt`; URL содержит случайный токен со сроком действия 10 минут, а в PostgreSQL сохраняется только его SHA-256-хэш. Статус возвращает `state` и `channelId` (до завершения — `null`). Идентификатор ожидания не является секретом ссылки. На проект допускается один Telegram-канал; новая успешная привязка заменяет его чат и включает канал. Чужой или отсутствующий проект и идентификатор ожидания возвращают 404.
 

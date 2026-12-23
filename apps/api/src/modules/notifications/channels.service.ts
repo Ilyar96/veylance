@@ -49,6 +49,14 @@ export class ChannelsService {
     return project.channels.map(toChannel);
   }
 
+  telegramAvailability() {
+    return {
+      available: Boolean(
+        this.env.TELEGRAM_BOT_TOKEN && this.env.TELEGRAM_BOT_USERNAME,
+      ),
+    };
+  }
+
   async create(ownerId: string, projectId: string, email: string) {
     try {
       const channel = await this.db.notificationChannel.create({
@@ -67,7 +75,7 @@ export class ChannelsService {
   }
 
   async createTelegramLink(ownerId: string, projectId: string) {
-    if (!this.env.TELEGRAM_BOT_TOKEN || !this.env.TELEGRAM_BOT_USERNAME)
+    if (!this.telegramAvailability().available)
       throw new ServiceUnavailableException(
         'Telegram linking is not configured',
       );

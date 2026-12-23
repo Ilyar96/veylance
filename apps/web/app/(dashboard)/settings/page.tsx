@@ -1,10 +1,5 @@
-import { PlaceholderPage } from '@/_pages/placeholder';
+import { SettingsPage } from '@/_pages/settings';
 
-export default function SettingsPage() {
-  return (
-    <PlaceholderPage
-      title="Настройки"
-      description="Здесь появятся настройки приложения."
-    />
-  );
+export default function Page() {
+  return <SettingsPage />;
 }

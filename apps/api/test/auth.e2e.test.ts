@@ -182,6 +182,11 @@ describe('Auth with PostgreSQL and Redis', () => {
     });
     const path = `/api/projects/${project.id}/channels`;
     const auth = { Authorization: `Bearer ${token}` };
+    const availabilityPath = '/api/channels/telegram/availability';
+    await request(url).get(availabilityPath).expect(401);
+    await request(url).get(availabilityPath).set(auth).expect(200, {
+      available: true,
+    });
     await request(url).get(path).expect(401);
     await request(url).get(path).set(auth).expect(200, []);
     const linkPath = `${path}/telegram/link`;
@@ -189,6 +194,9 @@ describe('Auth with PostgreSQL and Redis', () => {
     const configuredToken = env.TELEGRAM_BOT_TOKEN;
     env.TELEGRAM_BOT_TOKEN = '';
     try {
+      await request(url).get(availabilityPath).set(auth).expect(200, {
+        available: false,
+      });
       await request(url).post(linkPath).set(auth).expect(503);
     } finally {
       env.TELEGRAM_BOT_TOKEN = configuredToken;
