@@ -29,6 +29,7 @@ export const IncidentTimelineEventSchema = z.object({
 
 export const IncidentListQuerySchema = CursorPaginationQuerySchema.extend({
   status: z.enum(['open', 'closed']).optional(),
+  monitorId: IdSchema.optional(),
 });
 
 export type Incident = z.infer<typeof IncidentSchema>;

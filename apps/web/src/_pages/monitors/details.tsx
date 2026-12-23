@@ -15,6 +15,7 @@ import {
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { apiClient, ApiError } from '@/shared/api/client';
+import { MonitorIncidents } from '@/widgets/monitor-incidents';
 import { Button, EmptyState, ErrorState, Skeleton } from '@/shared/ui';
 import { Badge } from '@/shared/ui/badge';
 import {
@@ -317,6 +318,9 @@ export function MonitorDetailsPage({
           <ErrorState onRetry={() => void monitor.refetch()} />
         )}
       </header>
+      {available && (
+        <MonitorIncidents projectId={projectId} monitorId={monitorId} />
+      )}
       <section className="flex min-w-0 flex-col gap-4">
         <h2 className="text-xl font-semibold">Последняя проверка</h2>
         {history.isPending ? (

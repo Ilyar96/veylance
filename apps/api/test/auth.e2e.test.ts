@@ -292,6 +292,23 @@ describe('Auth with PostgreSQL and Redis', () => {
       ).body,
     );
     expect(active.items.map((item) => item.id)).toEqual([open.id]);
+    const byMonitor = (id: string) =>
+      request(url)
+        .get(path)
+        .query({ monitorId: id })
+        .auth(token, { type: 'bearer' })
+        .expect(200);
+    expect(
+      pageSchema.parse((await byMonitor(monitorId)).body).items,
+    ).toHaveLength(2);
+    expect(
+      pageSchema.parse((await byMonitor(randomUUID())).body).items,
+    ).toEqual([]);
+    await request(url)
+      .get(path)
+      .query({ monitorId: 'not-a-uuid' })
+      .auth(token, { type: 'bearer' })
+      .expect(400);
     await request(url)
       .get(path)
       .query({ status: 'unknown' })

@@ -35,6 +35,7 @@ class IncidentListDto implements IncidentListQuery {
   declare cursor?: string;
   declare limit: number;
   declare status?: 'open' | 'closed';
+  declare monitorId?: string;
 }
 
 function openApiObject(schema: z.ZodType): SchemaObject {
@@ -76,6 +77,12 @@ export class IncidentsController {
     maximum: 100,
   })
   @ApiQuery({ name: 'status', required: false, enum: ['open', 'closed'] })
+  @ApiQuery({
+    name: 'monitorId',
+    required: false,
+    type: String,
+    format: 'uuid',
+  })
   @ApiResponse({
     status: 200,
     description: 'Incidents, newest first',

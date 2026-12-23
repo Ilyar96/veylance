@@ -1,10 +1,11 @@
-import { PlaceholderPage } from '@/_pages/placeholder';
+import { Suspense } from 'react';
+import { IncidentsPage } from '@/_pages/incidents';
+import { Skeleton } from '@/shared/ui';
 
-export default function IncidentsPage() {
+export default function Page() {
   return (
-    <PlaceholderPage
-      title="Инциденты"
-      description="Здесь появятся ваши инциденты."
-    />
+    <Suspense fallback={<Skeleton label="Загрузка инцидентов" />}>
+      <IncidentsPage />
+    </Suspense>
   );
 }

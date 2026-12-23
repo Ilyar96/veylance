@@ -105,6 +105,8 @@ describe('monitor pages', () => {
               },
             ]),
           );
+        if (path.includes('/incidents'))
+          return Promise.resolve(response({ items: [], nextCursor: null }));
         if (path.includes('cursor=next'))
           return Promise.resolve(
             response({
@@ -177,6 +179,8 @@ describe('monitor pages', () => {
               },
             ]),
           );
+        if (path.includes('/incidents'))
+          return Promise.resolve(response({ items: [], nextCursor: null }));
         return Promise.resolve(
           response({ items: [monitor], nextCursor: null }),
         );

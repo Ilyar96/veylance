@@ -26,7 +26,12 @@ function Navigation() {
         <Link
           key={href}
           href={href}
-          aria-current={pathname === href ? 'page' : undefined}
+          aria-current={
+            pathname === href ||
+            (href !== '/' && pathname.startsWith(`${href}/`))
+              ? 'page'
+              : undefined
+          }
           className="flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs font-medium text-subtle aria-[current=page]:bg-selected aria-[current=page]:text-foreground lg:flex-none lg:flex-row lg:justify-start lg:gap-3 lg:px-4 lg:text-sm"
         >
           <span aria-hidden="true" className="text-lg leading-none">

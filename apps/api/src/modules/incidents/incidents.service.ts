@@ -63,6 +63,7 @@ export class IncidentsService {
       where: {
         ownerId,
         projectId,
+        ...(query.monitorId && { monitorId: query.monitorId }),
         ...(query.status === 'open' && { resolvedAt: null }),
         ...(query.status === 'closed' && { resolvedAt: { not: null } }),
         ...(cursor && {

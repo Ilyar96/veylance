@@ -10,6 +10,8 @@ import { CreateProjectRequestSchema, ProjectSchema } from '@veylance/contracts';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { useOpenMonitorIds } from '@/entities/incidents';
+import { fetchProjects } from '@/entities/projects';
 import { apiClient } from '@/shared/api/client';
 import { Button, EmptyState, ErrorState, Skeleton } from '@/shared/ui';
 import { Badge } from '@/shared/ui/badge';
@@ -31,7 +33,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/shared/ui/table';
-import { fetchMonitors, fetchProjects, fetchStatuses } from './api';
+import { fetchMonitors, fetchStatuses } from './api';
 import {
   combineMonitors,
   formatDuration,
@@ -129,7 +131,21 @@ function CheckedAt({ row }: { row: MonitorRow }) {
   );
 }
 
-function MonitorList({ rows }: { rows: MonitorRow[] }) {
+function IncidentMark({ show }: { show: boolean }) {
+  return show ? (
+    <Badge variant="down" className="mt-1">
+      Открытый инцидент
+    </Badge>
+  ) : null;
+}
+
+function MonitorList({
+  rows,
+  openIncidents,
+}: {
+  rows: MonitorRow[];
+  openIncidents: ReadonlySet<string>;
+}) {
   return (
     <>
       <div className="flex flex-col gap-3 md:hidden">
@@ -147,6 +163,7 @@ function MonitorList({ rows }: { rows: MonitorRow[] }) {
               <CardDescription className="break-all">
                 {row.monitor.url}
               </CardDescription>
+              <IncidentMark show={openIncidents.has(row.monitor.id)} />
             </CardHeader>
             <CardContent>
               <div className="grid gap-3 @sm:grid-cols-2">
@@ -197,6 +214,7 @@ function MonitorList({ rows }: { rows: MonitorRow[] }) {
                     </Link>
                   </div>
                   <div className="break-all text-subtle">{row.monitor.url}</div>
+                  <IncidentMark show={openIncidents.has(row.monitor.id)} />
                 </TableCell>
                 <TableCell className="whitespace-normal">
                   <Status status={row.status} />
@@ -241,6 +259,7 @@ function ProjectMonitors({ projectId }: { projectId: string }) {
     queryFn: () => fetchStatuses(projectId),
     refetchInterval: 30_000,
   });
+  const openIncidents = useOpenMonitorIds(projectId);
   const rows = combineMonitors(
     monitors.data?.pages.flatMap((page) => page.items) ?? [],
     statuses.data ?? [],
@@ -305,7 +324,10 @@ function ProjectMonitors({ projectId }: { projectId: string }) {
       {monitors.data && statuses.isSuccess && (
         <>
           {filtered.length ? (
-            <MonitorList rows={filtered} />
+            <MonitorList
+              rows={filtered}
+              openIncidents={openIncidents.data ?? new Set()}
+            />
           ) : (
             <EmptyState
               title={
