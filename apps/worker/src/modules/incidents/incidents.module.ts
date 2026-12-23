@@ -41,8 +41,12 @@ class IncidentsProcessor implements OnModuleDestroy {
       connection: this.producerConnection,
       prefix: QUEUE_PREFIX,
       defaultJobOptions: {
-        attempts: 5,
-        backoff: { type: 'exponential', delay: 1000 },
+        attempts: env.NOTIFICATION_ATTEMPTS,
+        backoff: {
+          type: 'exponential',
+          delay: env.NOTIFICATION_BACKOFF_MS,
+          jitter: env.NOTIFICATION_BACKOFF_JITTER,
+        },
         removeOnComplete: 100,
         removeOnFail: 100,
       },

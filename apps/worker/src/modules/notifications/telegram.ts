@@ -24,6 +24,7 @@ const TelegramResponseSchema = z
     ok: z.boolean(),
     result: z.unknown().optional(),
     error_code: z.number().optional(),
+    description: z.string().optional(),
     parameters: z
       .object({ retry_after: z.number().positive().optional() })
       .optional(),
@@ -42,14 +43,17 @@ const TelegramUpdatesSchema = z.array(
 );
 
 export class TelegramRetryableError extends Error {
-  constructor(readonly retryAfterSeconds?: number) {
+  constructor(
+    readonly retryAfterSeconds?: number,
+    readonly code = 'TELEGRAM_NETWORK',
+  ) {
     super('Telegram request can be retried');
     this.name = 'TelegramRetryableError';
   }
 }
 
 export class TelegramPermanentError extends Error {
-  constructor() {
+  constructor(readonly disableChannel = false) {
     super('Telegram request cannot be retried');
     this.name = 'TelegramPermanentError';
   }
@@ -87,14 +91,25 @@ async function telegramRequest(
     result = TelegramResponseSchema.parse(await response.json());
   } catch {
     if (!response.ok && !isRetryableStatus(response.status))
-      throw new TelegramPermanentError();
-    throw new TelegramRetryableError();
+      throw new TelegramPermanentError(response.status === 403);
+    throw new TelegramRetryableError(
+      undefined,
+      response.ok
+        ? 'TELEGRAM_INVALID_RESPONSE'
+        : `TELEGRAM_HTTP_${response.status}`,
+    );
   }
   if (!response.ok || !result.ok) {
     const status = result.error_code ?? response.status;
     if (isRetryableStatus(status))
-      throw new TelegramRetryableError(result.parameters?.retry_after);
-    throw new TelegramPermanentError();
+      throw new TelegramRetryableError(
+        status === 429 ? result.parameters?.retry_after : undefined,
+        `TELEGRAM_HTTP_${status}`,
+      );
+    throw new TelegramPermanentError(
+      status === 403 ||
+        (status === 400 && /chat not found/i.test(result.description ?? '')),
+    );
   }
   return result.result;
 }

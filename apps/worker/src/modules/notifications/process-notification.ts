@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto';
 import { TelegramPermanentError, TelegramRetryableError } from './telegram.js';
 
 export async function processNotification(
-  job: { name: string; data: unknown },
+  job: { name: string; data: unknown; attemptsStarted?: number },
   db: PrismaClient,
   queue: Pick<Queue<DeliveryJob>, 'add'>,
   sendEmail: (to: string, event?: IncidentEvent) => Promise<void>,
@@ -27,7 +27,13 @@ export async function processNotification(
       job.name === TEST_JOB ? TestJobSchema : DeliveryJobSchema
     ).safeParse(job.data);
     if (!parsed.success) throw new UnrecoverableError('Invalid delivery');
-    return deliver(parsed.data, db, sendEmail, sendTelegram);
+    return deliver(
+      parsed.data,
+      db,
+      sendEmail,
+      sendTelegram,
+      job.attemptsStarted === 1,
+    );
   }
   const parsed = IncidentEventSchema.safeParse(job.data);
   if (!parsed.success || parsed.data.type !== job.name)
@@ -57,6 +63,7 @@ async function deliver(
   db: PrismaClient,
   sendEmail: (to: string, event?: IncidentEvent) => Promise<void>,
   sendTelegram?: (chatId: string, event?: IncidentEvent) => Promise<void>,
+  isNewJob = false,
 ) {
   const event = 'event' in job ? job.event : undefined;
   const channel = await db.notificationChannel.findFirst({
@@ -73,6 +80,9 @@ async function deliver(
     select: { settings: true, type: true },
   });
   if (!channel) return;
+  if (channel.settings === null)
+    throw new UnrecoverableError('Invalid notification settings');
+  const channelSettings = channel.settings;
   if (channel.type === 'email') {
     if (!EmailSettingsSchema.safeParse(channel.settings).success)
       throw new UnrecoverableError('Invalid email settings');
@@ -102,6 +112,13 @@ async function deliver(
   });
   let id = created?.id;
   if (!id) {
+    if (isNewJob) {
+      const existing = await db.notificationDelivery.findFirst({
+        where: key,
+        select: { status: true },
+      });
+      if (existing?.status === 'failed' || existing?.status === 'sent') return;
+    }
     const [retry] = await db.notificationDelivery.updateManyAndReturn({
       where: { ...key, status: 'failed' },
       data: { status: 'sending', attempts: { increment: 1 }, lastError: null },
@@ -128,45 +145,63 @@ async function deliver(
       await sendTelegram(settings.chatId, event);
     }
   } catch (error) {
-    if (
-      channel.type === 'telegram' &&
-      (error instanceof TelegramRetryableError ||
-        error instanceof TelegramPermanentError)
-    ) {
-      await db.notificationDelivery.update({
-        where: { id },
-        data: {
-          status: 'failed',
-          lastError:
-            error instanceof TelegramPermanentError
-              ? 'TELEGRAM_PERMANENT'
-              : 'TELEGRAM_RETRYABLE',
-        },
-      });
-      if (error instanceof TelegramPermanentError)
-        throw new UnrecoverableError('Telegram delivery failed permanently');
-      throw error;
-    }
-    if (error instanceof UnrecoverableError) {
-      await db.notificationDelivery.update({
-        where: { id },
-        data: { status: 'failed', lastError: 'INVALID_SETTINGS' },
-      });
-      throw error;
-    }
-    const code =
+    const recipientRejected =
+      channel.type === 'email' &&
       error instanceof Error &&
       'code' in error &&
-      typeof error.code === 'string' &&
-      /^[A-Z_]{2,32}$/.test(error.code)
-        ? error.code
-        : channel.type === 'email'
-          ? 'SMTP_ERROR'
-          : 'TELEGRAM_ERROR';
-    await db.notificationDelivery.update({
-      where: { id },
-      data: { status: 'failed', lastError: code },
+      error.code === 'EENVELOPE' &&
+      'responseCode' in error &&
+      typeof error.responseCode === 'number' &&
+      error.responseCode >= 500 &&
+      error.responseCode < 600 &&
+      'command' in error &&
+      typeof error.command === 'string' &&
+      error.command.startsWith('RCPT TO');
+    const disableReason = recipientRejected
+      ? 'SMTP_RECIPIENT_REJECTED'
+      : error instanceof TelegramPermanentError && error.disableChannel
+        ? 'TELEGRAM_CHAT_UNAVAILABLE'
+        : null;
+    const code =
+      disableReason ??
+      (error instanceof TelegramPermanentError
+        ? 'TELEGRAM_PERMANENT'
+        : error instanceof TelegramRetryableError
+          ? error.code
+          : error instanceof UnrecoverableError
+            ? 'INVALID_SETTINGS'
+            : error instanceof Error &&
+                'code' in error &&
+                typeof error.code === 'string' &&
+                /^[A-Z_]{2,32}$/.test(error.code)
+              ? error.code
+              : channel.type === 'email'
+                ? 'SMTP_ERROR'
+                : 'TELEGRAM_ERROR');
+    await db.$transaction(async (tx) => {
+      await tx.notificationDelivery.update({
+        where: { id },
+        data: { status: 'failed', lastError: code },
+      });
+      if (disableReason) {
+        await tx.notificationChannel.updateMany({
+          where: {
+            id: job.channelId,
+            type: channel.type,
+            enabled: true,
+            settings: { equals: channelSettings },
+          },
+          data: { enabled: false, disabledReason: disableReason },
+        });
+      }
     });
+    if (disableReason || error instanceof TelegramPermanentError)
+      throw new UnrecoverableError(`Delivery failed permanently: ${code}`);
+    if (
+      error instanceof TelegramRetryableError ||
+      error instanceof UnrecoverableError
+    )
+      throw error;
     throw new Error(
       channel.type === 'email'
         ? `SMTP delivery failed: ${code}`

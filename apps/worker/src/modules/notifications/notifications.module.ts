@@ -9,21 +9,50 @@ import {
   type IncidentEvent,
   type TestJob,
 } from '@veylance/contracts';
-import { createPrismaClient } from '@veylance/db';
+import { createPrismaClient, type PrismaClient } from '@veylance/db';
 import {
   type createLogger,
   type createEmailCounter,
   createQueueConnection,
   QUEUE_PREFIX,
 } from '@veylance/observability';
-import { Queue, Worker } from 'bullmq';
+import { DelayedError, Queue, Worker, type Job } from 'bullmq';
 import type { Env } from '../../config/env.js';
 import { createEmailSender } from './email.js';
 import { processNotification } from './process-notification.js';
-import { createTelegramSender, TelegramPollingService } from './telegram.js';
+import {
+  createTelegramSender,
+  TelegramPollingService,
+  TelegramRetryableError,
+} from './telegram.js';
 
 type Logger = ReturnType<typeof createLogger>;
 type EmailCounter = ReturnType<typeof createEmailCounter>;
+
+export async function processQueuedNotification(
+  job: Job<DeliveryJob | TestJob | IncidentEvent>,
+  token: string | undefined,
+  db: PrismaClient,
+  queue: Queue<DeliveryJob>,
+  sendEmail: ReturnType<typeof createEmailSender>,
+  sendTelegram: ReturnType<typeof createTelegramSender>,
+) {
+  try {
+    await processNotification(job, db, queue, sendEmail, sendTelegram);
+  } catch (error) {
+    if (
+      error instanceof TelegramRetryableError &&
+      error.retryAfterSeconds !== undefined
+    ) {
+      await job.moveToDelayed(
+        Date.now() + Math.ceil(error.retryAfterSeconds * 1000),
+        token,
+      );
+      throw new DelayedError();
+    }
+    throw error;
+  }
+}
 
 class NotificationsProcessor implements OnModuleDestroy {
   private readonly connection;
@@ -41,8 +70,12 @@ class NotificationsProcessor implements OnModuleDestroy {
       connection: this.producer,
       prefix: QUEUE_PREFIX,
       defaultJobOptions: {
-        attempts: 5,
-        backoff: { type: 'exponential', delay: 1000 },
+        attempts: env.NOTIFICATION_ATTEMPTS,
+        backoff: {
+          type: 'exponential',
+          delay: env.NOTIFICATION_BACKOFF_MS,
+          jitter: env.NOTIFICATION_BACKOFF_JITTER,
+        },
         removeOnComplete: 100,
         removeOnFail: 100,
       },
@@ -58,9 +91,20 @@ class NotificationsProcessor implements OnModuleDestroy {
     this.telegram.start();
     this.worker = new Worker<DeliveryJob | TestJob | IncidentEvent>(
       QUEUE_NAMES.NOTIFICATIONS,
-      (job) =>
-        processNotification(job, this.db, this.queue, send, sendTelegram),
-      { connection: this.connection, prefix: QUEUE_PREFIX },
+      (job, token) =>
+        processQueuedNotification(
+          job,
+          token,
+          this.db,
+          this.queue,
+          send,
+          sendTelegram,
+        ),
+      {
+        connection: this.connection,
+        prefix: QUEUE_PREFIX,
+        limiter: { max: 30, duration: 1000 },
+      },
     );
     this.connection.on('error', () =>
       logger.error('Notifications Redis connection error'),

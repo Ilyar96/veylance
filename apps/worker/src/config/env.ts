@@ -41,6 +41,14 @@ const schema = z
     SMTP_FROM: z.email().default('notifications@veylance.test'),
     SMTP_USER: z.string().optional(),
     SMTP_PASSWORD: z.string().optional(),
+    NOTIFICATION_ATTEMPTS: z.coerce.number().int().min(1).max(100).default(5),
+    NOTIFICATION_BACKOFF_MS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(3600000)
+      .default(1000),
+    NOTIFICATION_BACKOFF_JITTER: z.coerce.number().min(0).max(1).default(0.5),
     CHECK_CONCURRENCY: z.coerce.number().int().positive().default(10),
     CHECK_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(100),
     CHECK_RATE_LIMIT_DURATION_MS: z.coerce

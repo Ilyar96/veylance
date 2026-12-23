@@ -28,6 +28,14 @@ const schema = z.object({
     .string()
     .regex(/^$|^[A-Za-z0-9_]{5,32}$/)
     .default(''),
+  NOTIFICATION_ATTEMPTS: z.coerce.number().int().min(1).max(100).default(5),
+  NOTIFICATION_BACKOFF_MS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(3600000)
+    .default(1000),
+  NOTIFICATION_BACKOFF_JITTER: z.coerce.number().min(0).max(1).default(0.5),
   LOG_LEVEL: z
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .default('info'),

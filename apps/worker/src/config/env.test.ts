@@ -81,6 +81,24 @@ describe('worker environment', () => {
       expect(() => parseEnv({ ...base, [key]: '0' })).toThrow(key);
     }
   });
+  it('validates notification retry settings', () => {
+    const base = {
+      DATABASE_URL: 'postgresql://localhost/db',
+      REDIS_URL: 'redis://localhost',
+    };
+    expect(parseEnv(base)).toMatchObject({
+      NOTIFICATION_ATTEMPTS: 5,
+      NOTIFICATION_BACKOFF_MS: 1000,
+      NOTIFICATION_BACKOFF_JITTER: 0.5,
+    });
+    for (const [key, value] of [
+      ['NOTIFICATION_ATTEMPTS', '0'],
+      ['NOTIFICATION_BACKOFF_MS', '0'],
+      ['NOTIFICATION_BACKOFF_JITTER', '1.1'],
+    ] as const) {
+      expect(() => parseEnv({ ...base, [key]: value })).toThrow(key);
+    }
+  });
   it('accepts normalized exact exceptions only outside production', () => {
     const base = {
       DATABASE_URL: 'postgresql://localhost/db',
