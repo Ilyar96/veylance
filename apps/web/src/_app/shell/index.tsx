@@ -7,6 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { apiClient } from '@/shared/api/client';
+import { useRealtimeState } from '@/shared/realtime';
 import { Button } from '@/shared/ui';
 
 const links = [
@@ -60,6 +61,7 @@ function ThemeToggle() {
 
 export function Shell({ children }: Readonly<{ children: React.ReactNode }>) {
   const queryClient = useQueryClient();
+  const realtimeState = useRealtimeState();
   const [loggingOut, setLoggingOut] = useState(false);
 
   async function logout() {
@@ -104,6 +106,17 @@ export function Shell({ children }: Readonly<{ children: React.ReactNode }>) {
             </Button>
           </div>
         </header>
+        <div
+          className="flex h-8 items-center border-b border-line px-5 text-xs text-subtle sm:px-8"
+          role="status"
+          aria-live="polite"
+        >
+          {realtimeState === 'connected'
+            ? 'На связи'
+            : realtimeState === 'reconnecting'
+              ? 'Переподключение'
+              : 'Обновление по опросу'}
+        </div>
         <main className="mx-auto w-full max-w-6xl px-5 pt-8 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8 lg:pb-8">
           {children}
         </main>

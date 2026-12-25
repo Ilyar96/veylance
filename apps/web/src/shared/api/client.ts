@@ -72,6 +72,12 @@ export class ApiClient {
     return this.token ? Promise.resolve() : this.refresh();
   }
 
+  async accessToken(): Promise<string> {
+    await this.restore();
+    if (!this.token) throw new Error('Сессия завершена. Войдите снова.');
+    return this.token;
+  }
+
   refresh(): Promise<void> {
     if (this.sessionLost) {
       return Promise.reject(new Error('Сессия завершена. Войдите снова.'));

@@ -1,0 +1,150 @@
+// @vitest-environment jsdom
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { apiClient } from '@/shared/api/client';
+import {
+  RealtimeProvider,
+  useProjectRealtime,
+  useRealtimeState,
+} from './index';
+
+const fake = vi.hoisted(() => {
+  const handlers = new Map<string, (...args: unknown[]) => void>();
+  const socket = {
+    connected: false,
+    active: true,
+    on: vi.fn((name: string, handler: (...args: unknown[]) => void) => {
+      handlers.set(name, handler);
+    }),
+    timeout: vi.fn(() => socket),
+    emit: vi.fn(
+      (
+        _name: string,
+        _payload: unknown,
+        ack?: (error: null, response: { ok: boolean }) => void,
+      ) => ack?.(null, { ok: true }),
+    ),
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+    removeAllListeners: vi.fn(() => handlers.clear()),
+  };
+  return { socket, handlers };
+});
+
+vi.mock('socket.io-client', () => ({ io: () => fake.socket }));
+
+const projectId = '11111111-1111-4111-8111-111111111111';
+const monitorId = '22222222-2222-4222-8222-222222222222';
+const event = {
+  type: 'check.completed',
+  projectId,
+  monitorId,
+  ownerId: '33333333-3333-4333-8333-333333333333',
+  monitorName: 'Monitor',
+  monitorUrl: 'https://example.com',
+  checkedAt: '2026-01-02T00:00:00.000Z',
+  status: 'up',
+  reason: null,
+  statusCode: 200,
+  duration: 10,
+  correlationId: 'test',
+};
+
+function TestProject() {
+  const polling = useProjectRealtime(projectId);
+  const state = useRealtimeState();
+  return <div>{`${state}:${polling}`}</div>;
+}
+
+function setup() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  client.setQueryData(['monitor-statuses', projectId], []);
+  render(
+    <QueryClientProvider client={client}>
+      <RealtimeProvider>
+        <TestProject />
+      </RealtimeProvider>
+    </QueryClientProvider>,
+  );
+  return client;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  fake.socket.connected = false;
+  fake.socket.active = true;
+  fake.socket.emit.mockClear();
+  fake.socket.connect.mockClear();
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('project realtime', () => {
+  it('updates validated statuses without replacing newer data', () => {
+    const client = setup();
+    act(() => {
+      fake.socket.connected = true;
+      fake.handlers.get('connect')?.();
+    });
+    expect(screen.getByText('connected:false')).toBeTruthy();
+    act(() => {
+      fake.handlers.get('check.completed')?.(event);
+      fake.handlers.get('check.completed')?.({
+        ...event,
+        checkedAt: '2026-01-01T00:00:00.000Z',
+        status: 'down',
+        reason: 'status',
+      });
+    });
+    expect(client.getQueryData(['monitor-statuses', projectId])).toEqual([
+      {
+        monitorId,
+        status: 'up',
+        reason: null,
+        checkedAt: event.checkedAt,
+        duration: 10,
+      },
+    ]);
+  });
+
+  it('falls back after the threshold and subscribes again after reconnect', () => {
+    setup();
+    act(() => {
+      fake.socket.connected = true;
+      fake.handlers.get('connect')?.();
+      fake.socket.connected = false;
+      fake.handlers.get('disconnect')?.('transport close');
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(screen.getByText('polling:true')).toBeTruthy();
+    act(() => {
+      fake.socket.connected = true;
+      fake.handlers.get('connect')?.();
+    });
+    expect(screen.getByText('connected:false')).toBeTruthy();
+    expect(
+      fake.socket.emit.mock.calls.filter(
+        ([name]) => name === 'project.subscribe',
+      ),
+    ).toHaveLength(2);
+  });
+
+  it('refreshes an unauthorized handshake and retries the connection', async () => {
+    const refresh = vi.spyOn(apiClient, 'refresh').mockResolvedValue();
+    setup();
+    fake.socket.active = false;
+    await act(async () => {
+      fake.handlers.get('connect_error')?.(new Error('Unauthorized'));
+      await Promise.resolve();
+    });
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(fake.socket.connect).toHaveBeenCalledTimes(2);
+  });
+});

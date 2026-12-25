@@ -1,38 +1,11 @@
-import { execFileSync } from 'node:child_process';
 import { expect, test, type APIRequestContext } from '@playwright/test';
-import { createMonitor, createProject, noOverflow, register } from './helpers';
-
-// Порт mock-target не опубликован на хосте, поэтому по умолчанию команда
-// выполняется внутри контейнера полного Compose-стека.
-function setTargetMode(mode: 'fail' | 'normal') {
-  const base = process.env.MOCK_TARGET_CONTROL_URL;
-  if (base) {
-    execFileSync(process.execPath, [
-      '-e',
-      `fetch(${JSON.stringify(`${base}/control?mode=${mode}`)},{method:'POST'}).then((r)=>process.exit(r.ok?0:1))`,
-    ]);
-    return;
-  }
-  execFileSync(
-    'docker',
-    [
-      'compose',
-      '--project-directory',
-      '.',
-      '-f',
-      'infra/compose/docker-compose.yml',
-      '--profile',
-      'apps',
-      'exec',
-      '-T',
-      'mock-target',
-      'node',
-      '-e',
-      `fetch('http://127.0.0.1:3002/control?mode=${mode}',{method:'POST'}).then((r)=>process.exit(r.ok?0:1))`,
-    ],
-    { stdio: 'inherit' },
-  );
-}
+import {
+  createMonitor,
+  createProject,
+  noOverflow,
+  register,
+  setTargetMode,
+} from './helpers';
 
 async function waitForMail(
   request: APIRequestContext,

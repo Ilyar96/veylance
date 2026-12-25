@@ -13,6 +13,7 @@ import { useEffect, useState } from 'react';
 import { useOpenMonitorIds } from '@/entities/incidents';
 import { fetchProjects } from '@/entities/projects';
 import { apiClient } from '@/shared/api/client';
+import { useProjectRealtime } from '@/shared/realtime';
 import { Button, EmptyState, ErrorState, Skeleton } from '@/shared/ui';
 import { Badge } from '@/shared/ui/badge';
 import {
@@ -248,6 +249,7 @@ function MonitorList({
 
 function ProjectMonitors({ projectId }: { projectId: string }) {
   const [filter, setFilter] = useState<DisplayStatus | 'all'>('all');
+  const polling = useProjectRealtime(projectId);
   const monitors = useInfiniteQuery({
     queryKey: ['monitors', projectId],
     queryFn: ({ pageParam }) => fetchMonitors(projectId, pageParam),
@@ -257,7 +259,7 @@ function ProjectMonitors({ projectId }: { projectId: string }) {
   const statuses = useQuery({
     queryKey: ['monitor-statuses', projectId],
     queryFn: () => fetchStatuses(projectId),
-    refetchInterval: 30_000,
+    refetchInterval: polling ? 30_000 : false,
   });
   const openIncidents = useOpenMonitorIds(projectId);
   const rows = combineMonitors(

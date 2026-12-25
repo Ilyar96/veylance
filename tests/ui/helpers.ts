@@ -1,7 +1,38 @@
 import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { expect, type Page } from '@playwright/test';
 
 export const password = 'Test-password-123!';
+
+export function setTargetMode(mode: 'fail' | 'normal') {
+  const base = process.env.MOCK_TARGET_CONTROL_URL;
+  if (base) {
+    execFileSync(process.execPath, [
+      '-e',
+      `fetch(${JSON.stringify(`${base}/control?mode=${mode}`)},{method:'POST'}).then((r)=>process.exit(r.ok?0:1))`,
+    ]);
+    return;
+  }
+  execFileSync(
+    'docker',
+    [
+      'compose',
+      '--project-directory',
+      '.',
+      '-f',
+      'infra/compose/docker-compose.yml',
+      '--profile',
+      'apps',
+      'exec',
+      '-T',
+      'mock-target',
+      'node',
+      '-e',
+      `fetch('http://127.0.0.1:3002/control?mode=${mode}',{method:'POST'}).then((r)=>process.exit(r.ok?0:1))`,
+    ],
+    { stdio: 'inherit' },
+  );
+}
 
 export async function noOverflow(page: Page) {
   await expect

@@ -18,6 +18,7 @@ import {
   sortTimeline,
 } from '@/entities/incidents';
 import { ApiError } from '@/shared/api/client';
+import { useProjectRealtime } from '@/shared/realtime';
 import { Button, EmptyState, ErrorState, Skeleton } from '@/shared/ui';
 import {
   Card,
@@ -83,6 +84,7 @@ export function IncidentDetailsPage({ incidentId }: { incidentId: string }) {
     enabled: valid,
     refetchInterval: (query) => (query.state.data?.resolvedAt ? false : 15_000),
   });
+  useProjectRealtime(incident.data?.projectId);
   const wasOpen = useRef(false);
   const resolvedAt = incident.data?.resolvedAt;
   useEffect(() => {

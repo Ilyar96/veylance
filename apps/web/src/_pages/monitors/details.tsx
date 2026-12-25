@@ -15,6 +15,7 @@ import {
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { apiClient, ApiError } from '@/shared/api/client';
+import { useProjectRealtime } from '@/shared/realtime';
 import { MonitorIncidents } from '@/widgets/monitor-incidents';
 import { Button, EmptyState, ErrorState, Skeleton } from '@/shared/ui';
 import { Badge } from '@/shared/ui/badge';
@@ -163,12 +164,13 @@ export function MonitorDetailsPage({
   const validIds =
     IdSchema.safeParse(projectId).success &&
     IdSchema.safeParse(monitorId).success;
+  const polling = useProjectRealtime(validIds ? projectId : undefined);
   const monitor = useQuery({
     queryKey: ['monitor', monitorId],
     queryFn: () => fetchMonitor(monitorId),
     enabled: validIds,
     refetchInterval: (query) =>
-      query.state.data?.enabled
+      polling && query.state.data?.enabled
         ? query.state.data.intervalSeconds * 1000
         : false,
   });
@@ -176,7 +178,7 @@ export function MonitorDetailsPage({
     !!monitor.data &&
     monitor.data.projectId.toLowerCase() === projectId.toLowerCase();
   const interval =
-    available && monitor.data.enabled
+    polling && available && monitor.data.enabled
       ? monitor.data.intervalSeconds * 1000
       : false;
   const statuses = useQuery({

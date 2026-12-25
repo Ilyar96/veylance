@@ -9,6 +9,7 @@ import {
   type IncidentFilter,
 } from '@/entities/incidents';
 import { fetchProjects } from '@/entities/projects';
+import { useProjectRealtime } from '@/shared/realtime';
 import { Button, EmptyState, ErrorState, Skeleton } from '@/shared/ui';
 import { Field, FieldLabel } from '@/shared/ui/field';
 import { NativeSelect, NativeSelectOption } from '@/shared/ui/native-select';
@@ -22,6 +23,7 @@ const filterLabels: Record<StatusFilter, string> = {
 };
 
 function ProjectIncidents({ projectId }: { projectId: string }) {
+  useProjectRealtime(projectId);
   const [status, setStatus] = useState<StatusFilter>('all');
   const filter: IncidentFilter = status === 'all' ? {} : { status };
   const incidents = useIncidentPages(projectId, filter);
