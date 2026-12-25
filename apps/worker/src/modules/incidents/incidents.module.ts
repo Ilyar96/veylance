@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import {
   QUEUE_NAMES,
+  REALTIME_CHANNEL,
   type CheckCompleted,
   type IncidentEvent,
 } from '@veylance/contracts';
@@ -56,7 +57,17 @@ class IncidentsProcessor implements OnModuleDestroy {
     );
     this.eventsWorker = new Worker<CheckCompleted>(
       QUEUE_NAMES.EVENTS,
-      (job) => processIncident(job.data, this.db, this.notifications),
+      (job) =>
+        processIncident(job.data, this.db, {
+          add: async (name, data, options) => {
+            const result = await this.notifications.add(name, data, options);
+            await this.producerConnection.publish(
+              REALTIME_CHANNEL,
+              JSON.stringify(data),
+            );
+            return result;
+          },
+        }),
       { connection: this.connection, prefix: QUEUE_PREFIX },
     );
     this.eventsWorker.on('error', (error) =>

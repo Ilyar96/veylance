@@ -6,6 +6,8 @@ import { ClientRequest, type Server } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { Module, type DynamicModule } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
 import {
   PostgreSqlContainer,
   type StartedPostgreSqlContainer,
@@ -27,6 +29,8 @@ import {
   createCursorPageSchema,
   EVENT_NAMES,
   QUEUE_NAMES,
+  REALTIME_CHANNEL,
+  SOCKET_EVENT_NAMES,
   MonitorEventSchema,
   type MonitorEvent,
   type CheckCompleted,
@@ -39,7 +43,14 @@ import {
 import { Redis } from 'ioredis';
 import { Queue, Worker, type Job } from 'bullmq';
 import type { CheckJob } from '@veylance/contracts';
-import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from 'jose';
+import {
+  createLocalJWKSet,
+  importPKCS8,
+  jwtVerify,
+  SignJWT,
+  type JSONWebKeySet,
+} from 'jose';
+import { io, type Socket } from 'socket.io-client';
 import request, { type Response } from 'supertest';
 import { GenericContainer, type StartedTestContainer } from 'testcontainers';
 import {
@@ -53,6 +64,7 @@ import {
 } from 'vitest';
 import { z } from 'zod';
 import { createApp } from '../src/app.js';
+import { AccessTokens } from '../src/common/access-token.js';
 import { parseEnv } from '../src/config/env.js';
 import { InProcessEventBus } from '../src/common/event-publisher.js';
 import {
@@ -67,6 +79,13 @@ const credentials = {
 };
 const tokenSchema = z.object({ accessToken: z.string() });
 const execute = promisify(execFile);
+
+function onceSocket(
+  socket: Socket,
+  event: 'connect' | 'connect_error' | 'disconnect',
+): Promise<void> {
+  return new Promise((resolve) => socket.once(event, () => resolve()));
+}
 
 function refreshCookie(response: Response): string {
   const cookies: unknown = response.headers['set-cookie'];
@@ -126,6 +145,7 @@ describe('Auth with PostgreSQL and Redis', () => {
       JWT_PRIVATE_KEY: Buffer.from(privateKey).toString('base64'),
       JWT_KID: 'e2e',
       NODE_ENV: 'test',
+      CORS_ORIGINS: 'https://web.example',
       LOG_LEVEL: 'silent',
       RATE_LIMIT_GLOBAL: '100',
       RATE_LIMIT_AUTH_IP: '100',
@@ -172,6 +192,319 @@ describe('Auth with PostgreSQL and Redis', () => {
       .expect(201);
     return UserSchema.parse(response.body).id;
   }
+
+  it('authenticates sockets and delivers Redis events once to authorized rooms across APIs', async () => {
+    if (!app || !db || !redis)
+      throw new Error('Test infrastructure unavailable');
+    const ownerId = await register();
+    const token = tokenSchema.parse((await login()).body).accessToken;
+    const project = await db.project.create({
+      data: { ownerId, name: 'Realtime' },
+    });
+    const anotherProject = await db.project.create({
+      data: { ownerId, name: 'Other project' },
+    });
+    const otherToken = await app.get(AccessTokens).sign(randomUUID());
+    const secondApp = await createApp(env, createLogger('silent'));
+    const sockets: Socket[] = [];
+    try {
+      await secondApp.listen(0, '127.0.0.1');
+      const address = secondApp.getHttpServer().address();
+      if (!address || typeof address === 'string')
+        throw new Error('Missing port');
+      const secondUrl = `http://127.0.0.1:${address.port}`;
+      await vi.waitFor(
+        async () => {
+          const result = await redis!.pubsub('NUMSUB', REALTIME_CHANNEL);
+          expect(Number(result[1])).toBe(2);
+        },
+        { timeout: 10000 },
+      );
+
+      const open = (
+        address: string,
+        value?: string,
+        origin?: string,
+      ): Socket => {
+        const socket = io(address, {
+          transports: ['websocket'],
+          reconnection: false,
+          timeout: 3000,
+          auth: value ? { token: value } : {},
+          ...(origin ? { extraHeaders: { origin } } : {}),
+        });
+        sockets.push(socket);
+        return socket;
+      };
+      const key = await importPKCS8(
+        Buffer.from(env.JWT_PRIVATE_KEY, 'base64').toString('utf8'),
+        'ES256',
+      );
+      const makeToken = (expiration: number) =>
+        new SignJWT()
+          .setProtectedHeader({ alg: 'ES256', kid: env.JWT_KID })
+          .setSubject(ownerId)
+          .setIssuer(env.JWT_ISSUER)
+          .setAudience(env.JWT_AUDIENCE)
+          .setIssuedAt()
+          .setExpirationTime(expiration)
+          .sign(key);
+      const missing = open(url);
+      await onceSocket(missing, 'connect_error');
+      const untrustedOrigin = open(url, token, 'https://untrusted.example');
+      await onceSocket(untrustedOrigin, 'connect_error');
+      const expired = open(
+        url,
+        await makeToken(Math.floor(Date.now() / 1000) - 1),
+      );
+      await onceSocket(expired, 'connect_error');
+      const first = open(url, token, 'https://web.example');
+      const second = open(secondUrl, token);
+      const outsider = open(secondUrl, otherToken);
+      const bystander = open(secondUrl, token);
+      await Promise.all([
+        onceSocket(first, 'connect'),
+        onceSocket(second, 'connect'),
+        onceSocket(outsider, 'connect'),
+        onceSocket(bystander, 'connect'),
+      ]);
+      expect(
+        await first
+          .timeout(3000)
+          .emitWithAck(SOCKET_EVENT_NAMES.SUBSCRIBE, { projectId: project.id }),
+      ).toEqual({ ok: true });
+      expect(
+        await second
+          .timeout(3000)
+          .emitWithAck(SOCKET_EVENT_NAMES.SUBSCRIBE, { projectId: project.id }),
+      ).toEqual({ ok: true });
+      expect(
+        await outsider
+          .timeout(3000)
+          .emitWithAck(SOCKET_EVENT_NAMES.SUBSCRIBE, { projectId: project.id }),
+      ).toEqual({ ok: false });
+      expect(
+        await bystander
+          .timeout(3000)
+          .emitWithAck(SOCKET_EVENT_NAMES.SUBSCRIBE, {
+            projectId: anotherProject.id,
+          }),
+      ).toEqual({ ok: true });
+      const received: unknown[][] = [[], [], [], []];
+      [first, second, outsider, bystander].forEach((socket, index) =>
+        socket.on(SOCKET_EVENT_NAMES.CHECK_COMPLETED, (event: unknown) =>
+          received[index]!.push(event),
+        ),
+      );
+      const event = {
+        type: EVENT_NAMES.CHECK_COMPLETED,
+        monitorId: randomUUID(),
+        projectId: project.id,
+        ownerId,
+        monitorName: 'Site',
+        monitorUrl: 'https://example.com',
+        checkedAt: new Date().toISOString(),
+        status: 'up',
+        reason: null,
+        statusCode: 200,
+        duration: 10,
+        correlationId: randomUUID(),
+      };
+      await redis.publish(REALTIME_CHANNEL, '{');
+      await redis.publish(
+        REALTIME_CHANNEL,
+        JSON.stringify({ ...event, projectId: 'invalid' }),
+      );
+      await redis.publish(REALTIME_CHANNEL, JSON.stringify(event));
+      await vi.waitFor(
+        () => {
+          expect(received[0]).toHaveLength(1);
+          expect(received[1]).toHaveLength(1);
+        },
+        { timeout: 5000 },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(received).toEqual([[event], [event], [], []]);
+      expect(
+        await second.timeout(3000).emitWithAck(SOCKET_EVENT_NAMES.UNSUBSCRIBE, {
+          projectId: project.id,
+        }),
+      ).toEqual({ ok: true });
+      await redis.publish(REALTIME_CHANNEL, JSON.stringify(event));
+      await vi.waitFor(() => expect(received[0]).toHaveLength(2));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(received[1]).toHaveLength(1);
+
+      const short = open(
+        url,
+        await makeToken(Math.floor(Date.now() / 1000) + 2),
+      );
+      await onceSocket(short, 'connect');
+      await onceSocket(short, 'disconnect');
+    } finally {
+      sockets.forEach((socket) => socket.disconnect());
+      await secondApp.close();
+    }
+  }, 30000);
+
+  it('streams real mock-target status changes and incident transitions from the worker', async () => {
+    if (!app || !postgres || !redisContainer)
+      throw new Error('Test infrastructure unavailable');
+    const checksPath = new URL(
+      '../../worker/src/modules/checks/checks.module.ts',
+      import.meta.url,
+    ).href;
+    const incidentsPath = new URL(
+      '../../worker/src/modules/incidents/incidents.module.ts',
+      import.meta.url,
+    ).href;
+    const envPath = new URL('../../worker/src/config/env.ts', import.meta.url)
+      .href;
+    const mockPath = new URL('../../mock-target/src/server.ts', import.meta.url)
+      .href;
+    const { ChecksModule } = (await import(checksPath)) as {
+      ChecksModule: {
+        configure: (
+          env: object,
+          logger: ReturnType<typeof createLogger>,
+        ) => DynamicModule;
+      };
+    };
+    const { IncidentsModule } = (await import(incidentsPath)) as {
+      IncidentsModule: {
+        configure: (
+          env: object,
+          logger: ReturnType<typeof createLogger>,
+        ) => DynamicModule;
+      };
+    };
+    const { parseEnv: parseWorkerEnv } = (await import(envPath)) as {
+      parseEnv: (input: Record<string, string>) => object;
+    };
+    const { createMockTargetServer } = (await import(mockPath)) as {
+      createMockTargetServer: () => Server;
+    };
+    const target = createMockTargetServer();
+    target.listen(0, '127.0.0.1');
+    await once(target, 'listening');
+    const address = target.address();
+    if (!address || typeof address === 'string')
+      throw new Error('Missing target port');
+    const targetUrl = `http://127.0.0.1:${address.port}`;
+    const workerEnv = parseWorkerEnv({
+      DATABASE_URL: postgres.getConnectionUri(),
+      REDIS_URL: `redis://${redisContainer.getHost()}:${redisContainer.getMappedPort(6379)}`,
+      NODE_ENV: 'test',
+      SSRF_ALLOWED_HOSTS: '127.0.0.1',
+      CHECK_DEGRADED_THRESHOLD_MS: '10000',
+    });
+    const logger = createLogger('silent');
+    @Module({
+      imports: [
+        ChecksModule.configure(workerEnv, logger),
+        IncidentsModule.configure(workerEnv, logger),
+      ],
+    })
+    class TestWorkerModule {}
+    const workerApp = await NestFactory.createApplicationContext(
+      TestWorkerModule,
+      { logger: false },
+    );
+    let socket: Socket | undefined;
+    try {
+      await register();
+      const token = tokenSchema.parse((await login()).body).accessToken;
+      const project = ProjectSchema.parse(
+        (
+          await request(url)
+            .post('/api/projects')
+            .auth(token, { type: 'bearer' })
+            .send({ name: 'Live' })
+            .expect(201)
+        ).body,
+      );
+      socket = io(url, {
+        transports: ['websocket'],
+        auth: { token },
+        reconnection: false,
+      });
+      await onceSocket(socket, 'connect');
+      expect(
+        await socket
+          .timeout(3000)
+          .emitWithAck(SOCKET_EVENT_NAMES.SUBSCRIBE, { projectId: project.id }),
+      ).toEqual({ ok: true });
+      const statuses: string[] = [];
+      const incidentTypes: string[] = [];
+      socket.on(SOCKET_EVENT_NAMES.CHECK_COMPLETED, (value: CheckCompleted) =>
+        statuses.push(value.status),
+      );
+      socket.on(SOCKET_EVENT_NAMES.INCIDENT_OPENED, () =>
+        incidentTypes.push(EVENT_NAMES.INCIDENT_OPENED),
+      );
+      socket.on(SOCKET_EVENT_NAMES.INCIDENT_RESOLVED, () =>
+        incidentTypes.push(EVENT_NAMES.INCIDENT_RESOLVED),
+      );
+      const monitor = MonitorSchema.parse(
+        (
+          await request(url)
+            .post(`/api/projects/${project.id}/monitors`)
+            .auth(token, { type: 'bearer' })
+            .send({
+              name: 'Live target',
+              url: `${targetUrl}/ok`,
+              method: 'GET',
+              intervalSeconds: 30,
+              timeoutSeconds: 3,
+              expectedStatusCodes: [200],
+              headers: {},
+              body: null,
+              keyword: null,
+            })
+            .expect(201)
+        ).body,
+      );
+      const checks = app.get<Queue<CheckJob>>(CHECKS_QUEUE);
+      const scheduler = await checks.getJobScheduler(monitor.id);
+      if (!scheduler?.template?.data) throw new Error('Missing scheduler');
+      await checks.upsertJobScheduler(
+        monitor.id,
+        { every: 1500 },
+        {
+          name: 'check',
+          data: scheduler.template.data,
+          opts: scheduler.template.opts,
+        },
+      );
+      await vi.waitFor(() => expect(statuses).toContain('up'), {
+        timeout: 10000,
+      });
+      await request(targetUrl).post('/control?mode=fail').expect(200);
+      await vi.waitFor(
+        () => {
+          expect(statuses).toContain('down');
+          expect(incidentTypes).toContain(EVENT_NAMES.INCIDENT_OPENED);
+        },
+        { timeout: 30000 },
+      );
+      await request(targetUrl).post('/control?mode=normal').expect(200);
+      await vi.waitFor(
+        () => {
+          expect(statuses.lastIndexOf('up')).toBeGreaterThan(
+            statuses.indexOf('down'),
+          );
+          expect(incidentTypes).toContain(EVENT_NAMES.INCIDENT_RESOLVED);
+        },
+        { timeout: 10000 },
+      );
+    } finally {
+      socket?.disconnect();
+      await workerApp.close();
+      await new Promise<void>((resolve, reject) =>
+        target.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+  }, 60000);
 
   it('manages email channels only for their project owner', async () => {
     if (!db) throw new Error('Test database unavailable');

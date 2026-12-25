@@ -17,6 +17,13 @@ import type { Env } from '../../config/env.js';
 import { MonitoringReadController } from './monitoring-read.controller.js';
 import { MonitoringReadService } from './monitoring-read.service.js';
 import {
+  REALTIME_ENV,
+  REALTIME_LOGGER,
+  REALTIME_PROJECT_ACCESS,
+  MonitoringProjectAccess,
+  RealtimeGateway,
+} from './realtime.gateway.js';
+import {
   CHECKS_QUEUE,
   MONITORING_DB,
   SchedulerService,
@@ -64,6 +71,10 @@ export class MonitoringModule {
         },
         SchedulerService,
         MonitoringReadService,
+        { provide: REALTIME_ENV, useValue: env },
+        { provide: REALTIME_LOGGER, useValue: logger },
+        { provide: REALTIME_PROJECT_ACCESS, useClass: MonitoringProjectAccess },
+        RealtimeGateway,
         QueueCleanup,
       ],
       exports: [CHECKS_QUEUE],

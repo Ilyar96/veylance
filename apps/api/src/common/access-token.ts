@@ -67,6 +67,12 @@ export class AccessTokens {
   }
 
   async verify(token: string): Promise<string> {
+    return (await this.verifyWithExpiry(token)).userId;
+  }
+
+  async verifyWithExpiry(
+    token: string,
+  ): Promise<{ userId: string; expiresAt: number }> {
     try {
       const { payload, protectedHeader } = await jwtVerify(
         token,
@@ -78,10 +84,14 @@ export class AccessTokens {
           requiredClaims: ['sub', 'exp', 'iat'],
         },
       );
-      if (protectedHeader.kid !== this.env.JWT_KID || !payload.sub) {
+      if (
+        protectedHeader.kid !== this.env.JWT_KID ||
+        !payload.sub ||
+        typeof payload.exp !== 'number'
+      ) {
         throw new UnauthorizedException();
       }
-      return payload.sub;
+      return { userId: payload.sub, expiresAt: payload.exp * 1000 };
     } catch (error) {
       if (error instanceof errors.JOSEError) throw new UnauthorizedException();
       throw error;

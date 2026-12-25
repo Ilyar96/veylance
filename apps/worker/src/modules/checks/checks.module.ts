@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import {
   QUEUE_NAMES,
+  REALTIME_CHANNEL,
   type CheckCompleted,
   type CheckJob,
 } from '@veylance/contracts';
@@ -58,7 +59,23 @@ class ChecksProcessor implements OnModuleDestroy {
     this.events.on('error', () => logger.error('Events queue error'));
     this.worker = new Worker<CheckJob>(
       QUEUE_NAMES.CHECKS,
-      (job) => processCheck(job, this.db, this.events, env, this.checks),
+      (job) =>
+        processCheck(
+          job,
+          this.db,
+          {
+            add: async (name, data, options) => {
+              const result = await this.events.add(name, data, options);
+              await this.producerConnection.publish(
+                REALTIME_CHANNEL,
+                JSON.stringify(data),
+              );
+              return result;
+            },
+          },
+          env,
+          this.checks,
+        ),
       {
         connection: this.connection,
         prefix: QUEUE_PREFIX,

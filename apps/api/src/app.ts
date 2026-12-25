@@ -25,6 +25,7 @@ import { IncidentsModule } from './modules/incidents/incidents.module.js';
 import { NotificationsModule } from './modules/notifications/notifications.module.js';
 import { CHECKS_QUEUE } from './modules/monitoring/scheduler.service.js';
 import { configureBullBoard } from './modules/monitoring/bull-board.js';
+import { SocketAdapter } from './common/socket-adapter.js';
 
 export async function createApp(
   env: Env,
@@ -56,6 +57,7 @@ export async function createApp(
     logger: createNestLogger(logger),
     bodyParser: false,
   });
+  app.useWebSocketAdapter(new SocketAdapter(app, env));
   app.use(correlationMiddleware(logger));
   configureHttpSecurity(app, env);
   configureBullBoard(app, env, app.get(CHECKS_QUEUE));
