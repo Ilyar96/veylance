@@ -38,12 +38,16 @@ export function RealtimeProvider({
   const queryClient = useQueryClient();
   const socketRef = useRef<Socket | null>(null);
   const projects = useRef(new Map<string, number>());
+  const retryTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const joinAttempts = useRef(new Map<string, number>());
+  const nextAttempt = useRef(0);
   const [state, setState] = useState<ConnectionState>('reconnecting');
   const [subscribed, setSubscribed] = useState<ReadonlySet<string>>(new Set());
   const joinRef = useRef<(projectId: string) => void>(() => {});
 
   useEffect(() => {
     let active = true;
+    const timers = retryTimers.current;
     let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
     let authRetry = false;
     let connectionGeneration = 0;
@@ -62,6 +66,8 @@ export function RealtimeProvider({
 
     function reconnecting() {
       connectionGeneration++;
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
       setSubscribed(new Set());
       setState('reconnecting');
       if (fallbackTimer) clearTimeout(fallbackTimer);
@@ -70,7 +76,12 @@ export function RealtimeProvider({
 
     function join(projectId: string) {
       if (!socket.connected) return;
+      const retryTimer = retryTimers.current.get(projectId);
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimers.current.delete(projectId);
       const generation = connectionGeneration;
+      const attempt = ++nextAttempt.current;
+      joinAttempts.current.set(projectId, attempt);
       socket
         .timeout(5000)
         .emit(
@@ -81,6 +92,7 @@ export function RealtimeProvider({
               !active ||
               !socket.connected ||
               generation !== connectionGeneration ||
+              joinAttempts.current.get(projectId) !== attempt ||
               !projects.current.has(projectId)
             )
               return;
@@ -93,6 +105,10 @@ export function RealtimeProvider({
             ) {
               console.error('Realtime subscription failed', error);
               setState('polling');
+              retryTimers.current.set(
+                projectId,
+                setTimeout(() => join(projectId), 5000),
+              );
               return;
             }
             setSubscribed((previous) => new Set(previous).add(projectId));
@@ -146,16 +162,22 @@ export function RealtimeProvider({
         duration: event.duration,
       };
       const key = ['monitor-statuses', event.projectId];
+      const previous = queryClient.getQueryData<CurrentMonitorStatus[]>(key);
       if (queryClient.getQueryState(key)?.fetchStatus === 'fetching') {
         void queryClient.cancelQueries({ queryKey: key, exact: true });
+      }
+      void queryClient.invalidateQueries({
+        queryKey: ['monitor-checks', event.monitorId],
+      });
+      if (!previous) {
+        void queryClient.invalidateQueries({ queryKey: key, exact: true });
+        return;
       }
       queryClient.setQueryData<CurrentMonitorStatus[]>(key, (previous) => {
         if (!previous) return previous;
         const current = previous.find(
           (item) => item.monitorId === event.monitorId,
         );
-        if (!queryClient.getQueryData(key))
-          void queryClient.invalidateQueries({ queryKey: key, exact: true });
         if (
           current &&
           Date.parse(current.checkedAt) > Date.parse(event.checkedAt)
@@ -165,9 +187,6 @@ export function RealtimeProvider({
           ...previous.filter((item) => item.monitorId !== event.monitorId),
           next,
         ];
-      });
-      void queryClient.invalidateQueries({
-        queryKey: ['monitor-checks', event.monitorId],
       });
     });
     const incidentEvent = (payload: unknown) => {
@@ -195,6 +214,8 @@ export function RealtimeProvider({
     return () => {
       active = false;
       if (fallbackTimer) clearTimeout(fallbackTimer);
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
       joinRef.current = () => {};
       socketRef.current = null;
       socket.removeAllListeners();
@@ -212,6 +233,10 @@ export function RealtimeProvider({
         projects.current.set(projectId, remaining);
       } else {
         projects.current.delete(projectId);
+        joinAttempts.current.delete(projectId);
+        const timer = retryTimers.current.get(projectId);
+        if (timer) clearTimeout(timer);
+        retryTimers.current.delete(projectId);
         setSubscribed((previous) => {
           const next = new Set(previous);
           next.delete(projectId);

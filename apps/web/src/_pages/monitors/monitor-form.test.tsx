@@ -10,7 +10,7 @@ import {
 } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiClient, ApiError } from '@/shared/api/client';
-import { MonitorForm } from './monitor-form';
+import { MonitorForm, MonitorFormDialog } from './monitor-form';
 
 const projectId = '11111111-1111-4111-8111-111111111111';
 const monitorId = '22222222-2222-4222-8222-222222222222';
@@ -41,6 +41,47 @@ afterEach(() => {
 });
 
 describe('monitor form interactions', () => {
+  it('prevents closing the dialog during a pending save', async () => {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: () => ({
+        matches: true,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }),
+    });
+    let rejectRequest: (reason: Error) => void = () => {};
+    vi.spyOn(apiClient, 'request').mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectRequest = reject;
+        }),
+    );
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <MonitorFormDialog projectId={projectId} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить монитор' }));
+    await screen.findByLabelText('Название');
+    fillRequired();
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Отмена' }).hasAttribute('disabled'),
+      ).toBe(true),
+    );
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.getByLabelText('Название')).toBeTruthy();
+    rejectRequest(new Error('offline'));
+    expect(await screen.findByText('offline')).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Отмена' }).hasAttribute('disabled'),
+      ).toBe(false),
+    );
+  });
   it('shows contract validation errors before sending a request', async () => {
     const request = vi.spyOn(apiClient, 'request');
     renderForm();

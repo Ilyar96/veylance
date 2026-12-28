@@ -151,6 +151,49 @@ describe('monitor pages', () => {
   });
 
   describe('monitor list durations', () => {
+    it('shows an incident loading error and retries instead of hiding it', async () => {
+      let failed = true;
+      vi.spyOn(apiClient, 'request').mockImplementation((path) => {
+        if (path.startsWith('/api/projects?'))
+          return Promise.resolve(
+            response({
+              items: [
+                {
+                  id: projectId,
+                  name: 'Проект',
+                  createdAt: date,
+                  updatedAt: date,
+                },
+              ],
+              nextCursor: null,
+            }),
+          );
+        if (path.includes('/incidents')) {
+          if (failed) return Promise.reject(new Error('offline'));
+          return Promise.resolve(response({ items: [], nextCursor: null }));
+        }
+        if (path.includes('monitor-statuses'))
+          return Promise.resolve(response([]));
+        return Promise.resolve(
+          response({ items: [monitor], nextCursor: null }),
+        );
+      });
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      render(
+        <QueryClientProvider client={client}>
+          <MonitorsPage />
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByRole('alert')).toBeTruthy();
+      expect(screen.queryByText(monitor.name)).toBeNull();
+      failed = false;
+      fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+      expect((await screen.findAllByText(monitor.name)).length).toBeGreaterThan(
+        0,
+      );
+    });
     it('rounds the duration in both the card and the table', async () => {
       vi.spyOn(apiClient, 'request').mockImplementation((path) => {
         if (path.startsWith('/api/projects?'))

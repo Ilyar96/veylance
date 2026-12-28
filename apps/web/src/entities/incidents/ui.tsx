@@ -57,12 +57,26 @@ export function useIncidentPages(
 export function useOpenMonitorIds(projectId: string, enabled = true) {
   return useQuery({
     queryKey: ['incidents', projectId, 'open-monitors'],
-    queryFn: async () =>
-      new Set(
-        (
-          await fetchIncidents(projectId, { status: 'open' }, null, 100)
-        ).items.map((incident) => incident.monitorId),
-      ),
+    queryFn: async () => {
+      const ids = new Set<string>();
+      const seen = new Set<string>();
+      let cursor: string | null = null;
+      do {
+        const page = await fetchIncidents(
+          projectId,
+          { status: 'open' },
+          cursor,
+          100,
+        );
+        for (const incident of page.items) ids.add(incident.monitorId);
+        cursor = page.nextCursor;
+        if (cursor && seen.has(cursor)) {
+          throw new Error('API вернул повторяющийся курсор инцидентов.');
+        }
+        if (cursor) seen.add(cursor);
+      } while (cursor);
+      return ids;
+    },
     enabled,
     refetchInterval: refreshMs,
   });
@@ -110,7 +124,7 @@ export function IncidentList({ incidents }: { incidents: Incident[] }) {
               <CardTitle className="break-all">
                 <Link
                   className="inline-flex min-h-11 items-center underline"
-                  href={incidentPath(incident.id)}
+                  href={incidentPath(incident.id, incident.projectId)}
                 >
                   {incident.monitorName}
                 </Link>
@@ -148,7 +162,7 @@ export function IncidentList({ incidents }: { incidents: Incident[] }) {
                 <TableCell className="whitespace-normal">
                   <Link
                     className="inline-flex min-h-11 items-center break-all font-medium underline"
-                    href={incidentPath(incident.id)}
+                    href={incidentPath(incident.id, incident.projectId)}
                   >
                     {incident.monitorName}
                   </Link>

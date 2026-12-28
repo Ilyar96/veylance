@@ -11,7 +11,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from '@/shared/api/client';
 import { ProjectChannels } from './channels';
-import { EmailForm } from './email-form';
+import { EmailForm, EmailFormDialog } from './email-form';
 
 const projectId = '11111111-1111-4111-8111-111111111111';
 const channelId = '22222222-2222-4222-8222-222222222222';
@@ -53,6 +53,30 @@ afterEach(() => {
 });
 
 describe('notification settings', () => {
+  it('keeps the email dialog open while the request is pending', async () => {
+    let resolveRequest: (response: Response) => void = () => {};
+    vi.spyOn(apiClient, 'request').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveRequest = resolve;
+        }),
+    );
+    renderWithClient(<EmailFormDialog projectId={projectId} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить email' }));
+    fireEvent.change(await screen.findByLabelText('Email'), {
+      target: { value: 'test@example.com' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить' }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Отмена' }).hasAttribute('disabled'),
+      ).toBe(true),
+    );
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.getByLabelText('Email')).toBeTruthy();
+    resolveRequest(json(channel));
+    await waitFor(() => expect(screen.queryByLabelText('Email')).toBeNull());
+  });
   it('validates email against the contract and creates a valid channel', async () => {
     const request = vi
       .spyOn(apiClient, 'request')

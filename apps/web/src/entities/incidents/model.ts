@@ -34,8 +34,8 @@ export function incidentState(incident: Incident): IncidentState {
   return incident.acknowledgedAt ? 'acknowledged' : 'open';
 }
 
-export function incidentPath(id: string) {
-  return `/incidents/${encodeURIComponent(id)}`;
+export function incidentPath(id: string, projectId: string) {
+  return `/incidents/${encodeURIComponent(id)}?project=${encodeURIComponent(projectId)}`;
 }
 
 export function incidentDurationMs(incident: Incident, now: number) {

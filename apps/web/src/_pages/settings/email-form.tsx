@@ -28,9 +28,11 @@ import { createEmailChannel } from './api';
 export function EmailForm({
   projectId,
   close,
+  onPendingChange,
 }: {
   projectId: string;
   close: () => void;
+  onPendingChange?: (pending: boolean) => void;
 }) {
   const [email, setEmail] = useState('');
   const [invalid, setInvalid] = useState(false);
@@ -43,6 +45,7 @@ export function EmailForm({
       });
       close();
     },
+    onSettled: () => onPendingChange?.(false),
   });
   return (
     <form
@@ -54,7 +57,10 @@ export function EmailForm({
         event.preventDefault();
         const parsed = EmailSettingsSchema.safeParse({ email });
         setInvalid(!parsed.success);
-        if (parsed.success) create.mutate(parsed.data.email);
+        if (parsed.success) {
+          onPendingChange?.(true);
+          create.mutate(parsed.data.email);
+        }
       }}
     >
       <FieldGroup>
@@ -85,6 +91,7 @@ export function EmailForm({
           type="button"
           variant="outline"
           className="min-h-11"
+          disabled={create.isPending}
           onClick={close}
         >
           Отмена
@@ -96,25 +103,35 @@ export function EmailForm({
 
 export function EmailFormDialog({ projectId }: { projectId: string }) {
   const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
   const [desktop, setDesktop] = useState(false);
   useEffect(() => {
     const media = window.matchMedia('(min-width: 768px)');
-    const update = () => setDesktop(media.matches);
+    const update = () => {
+      if (!open) setDesktop(media.matches);
+    };
     update();
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
-  }, []);
+  }, [open]);
+  function changeOpen(next: boolean) {
+    if (!pending) setOpen(next);
+  }
   const trigger = (
     <Button type="button" className="min-h-11">
       Добавить email
     </Button>
   );
   const form = open ? (
-    <EmailForm projectId={projectId} close={() => setOpen(false)} />
+    <EmailForm
+      projectId={projectId}
+      close={() => setOpen(false)}
+      onPendingChange={setPending}
+    />
   ) : null;
   if (desktop) {
     return (
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={changeOpen}>
         <DialogTrigger render={trigger} />
         <DialogContent
           initialFocus={() => document.getElementById('email-channel-form')}
@@ -133,7 +150,7 @@ export function EmailFormDialog({ projectId }: { projectId: string }) {
     );
   }
   return (
-    <Drawer open={open} onOpenChange={setOpen}>
+    <Drawer open={open} onOpenChange={changeOpen}>
       <DrawerPrimitive.VirtualKeyboardProvider>
         <DrawerTrigger render={trigger} />
         <DrawerContent

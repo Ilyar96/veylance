@@ -194,12 +194,12 @@ function MonitorList({
         <Table className="table-fixed">
           <TableHeader>
             <TableRow>
-              <TableHead className="w-[30%]">Монитор</TableHead>
-              <TableHead className="w-[22%]">Статус</TableHead>
-              <TableHead className="w-[20%]">Проверка</TableHead>
-              <TableHead className="w-[14%]">Длительность</TableHead>
-              <TableHead className="w-[14%]">Интервал</TableHead>
-              <TableHead>Действия</TableHead>
+              <TableHead className="w-[24%]">Монитор</TableHead>
+              <TableHead className="w-[14%]">Статус</TableHead>
+              <TableHead className="w-[16%]">Проверка</TableHead>
+              <TableHead className="w-[13%]">Длительность</TableHead>
+              <TableHead className="w-[10%]">Интервал</TableHead>
+              <TableHead className="w-[23%]">Действия</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -323,13 +323,16 @@ function ProjectMonitors({ projectId }: { projectId: string }) {
       {statuses.isError && (
         <ErrorState onRetry={() => void statuses.refetch()} />
       )}
-      {monitors.data && statuses.isSuccess && (
+      {openIncidents.isError && (
+        <ErrorState onRetry={() => void openIncidents.refetch()} />
+      )}
+      {openIncidents.isPending && (
+        <Skeleton label="Загрузка открытых инцидентов" />
+      )}
+      {monitors.data && statuses.isSuccess && openIncidents.data && (
         <>
           {filtered.length ? (
-            <MonitorList
-              rows={filtered}
-              openIncidents={openIncidents.data ?? new Set()}
-            />
+            <MonitorList rows={filtered} openIncidents={openIncidents.data} />
           ) : (
             <EmptyState
               title={
@@ -371,7 +374,7 @@ export function MonitorsPage() {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
-  const selected = params.get('project');
+  const selected = params.get('project') || null;
   const projects = useQuery({ queryKey: ['projects'], queryFn: fetchProjects });
   const projectId = selected ?? projects.data?.[0]?.id;
 

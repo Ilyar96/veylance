@@ -4,6 +4,20 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='drawer-overlay'],
+  [data-slot='drawer-popup'],
+  [data-slot='drawer-content'],
+  [data-slot='drawer-swipe-handle'],
+  [data-slot='dialog-overlay'],
+  [data-slot='dialog-content'],
+  [data-slot='alert-dialog-overlay'],
+  [data-slot='alert-dialog-content'] {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);

@@ -102,7 +102,7 @@ export function IncidentsPage() {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
-  const selected = params.get('project');
+  const selected = params.get('project') || null;
   const projects = useQuery({ queryKey: ['projects'], queryFn: fetchProjects });
   const projectId = selected ?? projects.data?.[0]?.id;
 

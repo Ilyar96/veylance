@@ -45,7 +45,7 @@ export function MonitorIncidents({
           </p>
           <Link
             className="inline-flex min-h-11 items-center self-start underline"
-            href={incidentPath(open.id)}
+            href={incidentPath(open.id, projectId)}
           >
             Открыть инцидент
           </Link>

@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from '@tanstack/react-query';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from '@/shared/api/client';
@@ -87,6 +91,69 @@ afterEach(() => {
 });
 
 describe('project realtime', () => {
+  it('refetches an empty cache when an event interrupts the initial request', async () => {
+    let resolveFirst: (value: unknown[]) => void = () => {};
+    const fetchStatuses = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<unknown[]>((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockResolvedValue([{ monitorId, status: 'up' }]);
+    function StatusQuery() {
+      const query = useQuery({
+        queryKey: ['monitor-statuses', projectId],
+        queryFn: fetchStatuses,
+      });
+      return <div>{query.data ? 'loaded' : 'loading'}</div>;
+    }
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <RealtimeProvider>
+          <TestProject />
+          <StatusQuery />
+        </RealtimeProvider>
+      </QueryClientProvider>,
+    );
+    await act(async () => {
+      fake.socket.connected = true;
+      fake.handlers.get('connect')?.();
+      fake.handlers.get('check.completed')?.(event);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      resolveFirst([{ monitorId, status: 'down' }]);
+      await Promise.resolve();
+    });
+    expect(fetchStatuses.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(client.getQueryData(['monitor-statuses', projectId])).toEqual([
+      { monitorId, status: 'up' },
+    ]);
+  });
+
+  it('retries a rejected subscription without reconnecting', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    fake.socket.emit.mockImplementationOnce((_name, _payload, ack) =>
+      ack?.(null, { ok: false }),
+    );
+    setup();
+    act(() => {
+      fake.socket.connected = true;
+      fake.handlers.get('connect')?.();
+    });
+    expect(screen.getByText('polling:true')).toBeTruthy();
+    void act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.getByText('connected:false')).toBeTruthy();
+    expect(fake.socket.emit).toHaveBeenCalledTimes(2);
+  });
+
   it('updates validated statuses without replacing newer data', () => {
     const client = setup();
     act(() => {

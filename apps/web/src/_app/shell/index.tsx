@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { useTheme } from 'next-themes';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -18,6 +18,13 @@ const links = [
 
 function Navigation() {
   const pathname = usePathname();
+  const params = useSearchParams();
+  const projectId =
+    /^\/projects\/([^/]+)\/monitors\//.exec(pathname)?.[1] ??
+    params.get('project');
+  const projectQuery = projectId
+    ? `?${new URLSearchParams({ project: projectId })}`
+    : '';
   return (
     <nav
       aria-label="Основная навигация"
@@ -26,7 +33,7 @@ function Navigation() {
       {links.map(({ href, label, icon }) => (
         <Link
           key={href}
-          href={href}
+          href={`${href}${projectQuery}`}
           aria-current={
             pathname === href ||
             (href !== '/' && pathname.startsWith(`${href}/`))

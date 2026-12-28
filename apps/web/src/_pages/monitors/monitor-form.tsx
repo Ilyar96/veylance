@@ -43,11 +43,13 @@ export function MonitorForm({
   monitor,
   onSaved,
   onCancel,
+  onPendingChange,
 }: {
   projectId: string;
   monitor?: Monitor;
   onSaved: () => void;
   onCancel: () => void;
+  onPendingChange?: (pending: boolean) => void;
 }) {
   const queryClient = useQueryClient();
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -91,6 +93,7 @@ export function MonitorForm({
       }
       return;
     }
+    onPendingChange?.(true);
     try {
       const path = monitor
         ? `/api/monitors/${encodeURIComponent(monitor.id)}`
@@ -138,6 +141,8 @@ export function MonitorForm({
               : 'Не удалось сохранить монитор.',
         });
       }
+    } finally {
+      onPendingChange?.(false);
     }
   });
 
@@ -343,20 +348,26 @@ export function MonitorFormDialog({
   monitor?: Monitor;
 }) {
   const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
   const [desktop, setDesktop] = useState(false);
   useEffect(() => {
     const media = window.matchMedia('(min-width: 768px)');
-    const update = () => setDesktop(media.matches);
+    const update = () => {
+      if (!open) setDesktop(media.matches);
+    };
     update();
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
-  }, []);
+  }, [open]);
+  function changeOpen(next: boolean) {
+    if (!pending) setOpen(next);
+  }
   const title = monitor ? 'Редактировать монитор' : 'Добавить монитор';
   const trigger = (
     <Button
       type="button"
       variant={monitor ? 'outline' : 'default'}
-      className="min-h-11 px-4"
+      className="h-auto min-h-11 max-w-full whitespace-normal px-4"
     >
       {title}
     </Button>
@@ -367,11 +378,12 @@ export function MonitorFormDialog({
       monitor={monitor}
       onSaved={() => setOpen(false)}
       onCancel={() => setOpen(false)}
+      onPendingChange={setPending}
     />
   ) : null;
   if (desktop)
     return (
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={changeOpen}>
         <DialogTrigger render={trigger} />
         <DialogContent
           initialFocus={() => document.getElementById('monitor-form')}
@@ -389,7 +401,7 @@ export function MonitorFormDialog({
       </Dialog>
     );
   return (
-    <Drawer open={open} onOpenChange={setOpen}>
+    <Drawer open={open} onOpenChange={changeOpen}>
       <DrawerPrimitive.VirtualKeyboardProvider>
         <DrawerTrigger render={trigger} />
         <DrawerContent

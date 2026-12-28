@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Incident, IncidentTimelineEvent } from '@veylance/contracts';
 import { IdSchema } from '@veylance/contracts';
 import Link from 'next/link';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef } from 'react';
 import {
   IncidentDateTime,
@@ -30,14 +31,21 @@ import {
 
 const optimisticId = '00000000-0000-4000-8000-000000000000';
 
-function NotFound() {
+function NotFound({ projectId }: { projectId: string | null }) {
   return (
     <div className="flex flex-col gap-4">
       <EmptyState
         title="Инцидент не найден"
         description="Инцидент не существует или недоступен."
       />
-      <Link className="min-h-11 self-start underline" href="/incidents">
+      <Link
+        className="min-h-11 self-start underline"
+        href={
+          projectId
+            ? `/incidents?project=${encodeURIComponent(projectId)}`
+            : '/incidents'
+        }
+      >
         К списку инцидентов
       </Link>
     </div>
@@ -77,6 +85,9 @@ function Timeline({ incidentId }: { incidentId: string }) {
 
 export function IncidentDetailsPage({ incidentId }: { incidentId: string }) {
   const queryClient = useQueryClient();
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
   const valid = IdSchema.safeParse(incidentId).success;
   const incident = useQuery({
     queryKey: ['incident', incidentId],
@@ -85,6 +96,13 @@ export function IncidentDetailsPage({ incidentId }: { incidentId: string }) {
     refetchInterval: (query) => (query.state.data?.resolvedAt ? false : 15_000),
   });
   useProjectRealtime(incident.data?.projectId);
+  useEffect(() => {
+    if (incident.data && params.get('project') !== incident.data.projectId) {
+      const next = new URLSearchParams(params.toString());
+      next.set('project', incident.data.projectId);
+      router.replace(`${pathname}?${next}`);
+    }
+  }, [incident.data, params, pathname, router]);
   const wasOpen = useRef(false);
   const resolvedAt = incident.data?.resolvedAt;
   useEffect(() => {
@@ -134,13 +152,28 @@ export function IncidentDetailsPage({ incidentId }: { incidentId: string }) {
             },
           ],
         );
-      return { previous, previousEvents };
+      return { previous, createdAt };
     },
     onError: (_error, _variables, context) => {
-      queryClient.setQueryData(['incident', incidentId], context?.previous);
-      queryClient.setQueryData(
+      queryClient.setQueryData<Incident>(['incident', incidentId], (current) =>
+        current?.acknowledgedBy === optimisticId &&
+        current.acknowledgedAt === context?.createdAt &&
+        context.previous
+          ? {
+              ...current,
+              acknowledgedAt: context.previous.acknowledgedAt,
+              acknowledgedBy: context.previous.acknowledgedBy,
+            }
+          : current,
+      );
+      queryClient.setQueryData<IncidentTimelineEvent[]>(
         ['incident-events', incidentId],
-        context?.previousEvents,
+        (events) =>
+          events?.filter(
+            (event) =>
+              event.id !== optimisticId ||
+              event.createdAt !== context?.createdAt,
+          ),
       );
     },
     onSettled: async () => {
@@ -158,7 +191,7 @@ export function IncidentDetailsPage({ incidentId }: { incidentId: string }) {
     !valid ||
     (incident.error instanceof ApiError && incident.error.status === 404)
   )
-    return <NotFound />;
+    return <NotFound projectId={params.get('project')} />;
   if (incident.isPending) return <Skeleton label="Загрузка инцидента" />;
   if (!incident.data)
     return <ErrorState onRetry={() => void incident.refetch()} />;
@@ -168,7 +201,10 @@ export function IncidentDetailsPage({ incidentId }: { incidentId: string }) {
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <Link className="min-h-11 self-start underline" href="/incidents">
+      <Link
+        className="min-h-11 self-start underline"
+        href={`/incidents?project=${encodeURIComponent(current.projectId)}`}
+      >
         К списку инцидентов
       </Link>
       <header className="flex min-w-0 flex-col gap-3">
@@ -178,6 +214,9 @@ export function IncidentDetailsPage({ incidentId }: { incidentId: string }) {
           <IncidentStateBadge state={state} />
         </div>
       </header>
+      {incident.isRefetchError && (
+        <ErrorState onRetry={() => void incident.refetch()} />
+      )}
       <Card className="@container min-w-0">
         <CardHeader>
           <CardTitle>Сводка</CardTitle>
