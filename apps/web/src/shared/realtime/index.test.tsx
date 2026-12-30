@@ -34,10 +34,28 @@ const fake = vi.hoisted(() => {
     disconnect: vi.fn(),
     removeAllListeners: vi.fn(() => handlers.clear()),
   };
-  return { socket, handlers };
+  return { socket, handlers, repeatCleanup: false };
 });
 
 vi.mock('socket.io-client', () => ({ io: () => fake.socket }));
+vi.mock('react', async (importOriginal) => {
+  const react = await importOriginal<typeof import('react')>();
+  return {
+    ...react,
+    useEffect: (...args: Parameters<typeof react.useEffect>) => {
+      const [effect, dependencies] = args;
+      return react.useEffect(() => {
+        const cleanupEffect = effect();
+        if (!fake.repeatCleanup || typeof cleanupEffect !== 'function')
+          return cleanupEffect;
+        return () => {
+          cleanupEffect();
+          cleanupEffect();
+        };
+      }, dependencies);
+    },
+  };
+});
 
 const projectId = '11111111-1111-4111-8111-111111111111';
 const monitorId = '22222222-2222-4222-8222-222222222222';
@@ -83,6 +101,7 @@ beforeEach(() => {
   fake.socket.active = true;
   fake.socket.emit.mockClear();
   fake.socket.connect.mockClear();
+  fake.repeatCleanup = false;
 });
 afterEach(() => {
   cleanup();
@@ -91,6 +110,40 @@ afterEach(() => {
 });
 
 describe('project realtime', () => {
+  it('ignores repeated cleanup without unsubscribing another consumer', () => {
+    const client = new QueryClient();
+    const tree = (first: boolean, second: boolean) => (
+      <QueryClientProvider client={client}>
+        <RealtimeProvider>
+          {first && <TestProject key="first" />}
+          {second && <TestProject key="second" />}
+        </RealtimeProvider>
+      </QueryClientProvider>
+    );
+    fake.repeatCleanup = true;
+    const { rerender } = render(tree(true, true));
+    fake.repeatCleanup = false;
+    act(() => {
+      fake.socket.connected = true;
+      fake.handlers.get('connect')?.();
+    });
+
+    rerender(tree(false, true));
+    expect(screen.getByText('connected:false')).toBeTruthy();
+    expect(
+      fake.socket.emit.mock.calls.filter(
+        ([name]) => name === 'project.unsubscribe',
+      ),
+    ).toHaveLength(0);
+
+    rerender(tree(false, false));
+    expect(
+      fake.socket.emit.mock.calls.filter(
+        ([name]) => name === 'project.unsubscribe',
+      ),
+    ).toHaveLength(1);
+  });
+
   it('refetches an empty cache when an event interrupts the initial request', async () => {
     let resolveFirst: (value: unknown[]) => void = () => {};
     const fetchStatuses = vi
