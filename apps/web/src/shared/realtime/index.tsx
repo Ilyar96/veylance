@@ -227,7 +227,10 @@ export function RealtimeProvider({
     const count = projects.current.get(projectId) ?? 0;
     projects.current.set(projectId, count + 1);
     if (count === 0) joinRef.current(projectId);
+    let unsubscribed = false;
     return () => {
+      if (unsubscribed) return;
+      unsubscribed = true;
       const remaining = (projects.current.get(projectId) ?? 1) - 1;
       if (remaining > 0) {
         projects.current.set(projectId, remaining);
