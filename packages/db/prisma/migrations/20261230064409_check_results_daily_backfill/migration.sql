@@ -1,0 +1,1 @@
+CALL refresh_continuous_aggregate('monitoring.check_results_daily', NULL, now());
