@@ -2,6 +2,8 @@ import {
   CheckHistoryItemSchema,
   CurrentMonitorStatusSchema,
   MonitorSchema,
+  MonitorStatsSchema,
+  type MonitorStatsQuery,
   createCursorPageSchema,
 } from '@veylance/contracts';
 import { z } from 'zod';
@@ -9,6 +11,16 @@ import { apiClient } from '@/shared/api/client';
 
 const monitorPageSchema = createCursorPageSchema(MonitorSchema);
 const checkPageSchema = createCursorPageSchema(CheckHistoryItemSchema);
+
+export async function fetchStats(
+  id: string,
+  range: MonitorStatsQuery['range'],
+) {
+  const response = await apiClient.request(
+    `/api/monitors/${encodeURIComponent(id)}/stats?${new URLSearchParams({ range })}`,
+  );
+  return MonitorStatsSchema.parse(await response.json());
+}
 
 export async function fetchMonitor(id: string) {
   const response = await apiClient.request(

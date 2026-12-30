@@ -38,6 +38,7 @@ import { fetchChecks, fetchMonitor, fetchStatuses } from './api';
 import { formatDuration, statusLabels } from './model';
 import { MonitorDelete } from './monitor-delete';
 import { MonitorFormDialog } from './monitor-form';
+import { MonitorStatistics } from './statistics';
 
 const reasons: Record<NonNullable<CheckHistoryItem['reason']>, string> = {
   timeout: 'Превышено время ожидания ответа.',
@@ -323,6 +324,7 @@ export function MonitorDetailsPage({
       {available && (
         <MonitorIncidents projectId={projectId} monitorId={monitorId} />
       )}
+      {available && <MonitorStatistics monitorId={monitorId} />}
       <section className="flex min-w-0 flex-col gap-4">
         <h2 className="text-xl font-semibold">Последняя проверка</h2>
         {history.isPending ? (
