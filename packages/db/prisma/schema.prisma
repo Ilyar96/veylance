@@ -239,6 +239,37 @@ model CheckConfirmation {
   @@schema("monitoring")
 }
 
+model SslCertificate {
+  monitorId    String    @id @map("monitor_id") @db.Uuid
+  origin       String?
+  checkedAt    DateTime  @map("checked_at") @db.Timestamptz(3)
+  issuer       Json?
+  subject      Json?
+  altNames     String[]  @map("alt_names")
+  validFrom    DateTime? @map("valid_from") @db.Timestamptz(3)
+  validTo      DateTime? @map("valid_to") @db.Timestamptz(3)
+  fingerprint  String?
+  chain        Json?
+  trustError   String?   @map("trust_error")
+  lastError    String?   @map("last_error")
+
+  @@map("ssl_certificates")
+  @@schema("monitoring")
+}
+
+model SslExpiryEvent {
+  monitorId   String    @map("monitor_id") @db.Uuid
+  fingerprint String
+  threshold   Int
+  payload     Json
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(3)
+
+  @@id([monitorId, fingerprint, threshold])
+  @@index([monitorId, publishedAt])
+  @@map("ssl_expiry_events")
+  @@schema("monitoring")
+}
+
 model Incident {
   id             String          @id @default(uuid()) @db.Uuid
   monitorId      String          @map("monitor_id") @db.Uuid

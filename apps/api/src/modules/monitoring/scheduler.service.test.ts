@@ -3,6 +3,7 @@ import { EVENT_NAMES, type MonitorEvent } from '@veylance/contracts';
 import type { PrismaClient } from '@veylance/db';
 import { InProcessEventBus } from '../../common/event-publisher.js';
 import { SchedulerService } from './scheduler.service.js';
+import { SslScheduleRecovery } from './ssl-schedules.js';
 
 const id = '550e8400-e29b-41d4-a716-446655440000';
 const monitor = {
@@ -35,6 +36,10 @@ describe('monitor scheduling', () => {
       upsertJobScheduler: vi.fn().mockResolvedValue(undefined),
       removeJobScheduler: vi.fn().mockResolvedValue(true),
     };
+    const sslQueue = {
+      upsertJobScheduler: vi.fn().mockResolvedValue(undefined),
+      removeJobScheduler: vi.fn().mockResolvedValue(true),
+    };
     const bus = new InProcessEventBus();
     const tx = {
       $executeRaw: vi.fn().mockResolvedValue(1),
@@ -43,6 +48,8 @@ describe('monitor scheduling', () => {
         findUnique: vi.fn().mockResolvedValue(null),
       },
       monitorState: { deleteMany: vi.fn().mockResolvedValue({ count: 1 }) },
+      sslCertificate: { deleteMany: vi.fn().mockResolvedValue({ count: 1 }) },
+      sslExpiryEvent: { deleteMany: vi.fn().mockResolvedValue({ count: 1 }) },
       checkConfirmation: {
         deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
@@ -59,6 +66,7 @@ describe('monitor scheduling', () => {
       queue,
       bus,
       db as unknown as PrismaClient,
+      sslQueue,
     );
     service.onModuleInit();
     const event: MonitorEvent = {
@@ -68,6 +76,11 @@ describe('monitor scheduling', () => {
     };
     await bus.publish(event);
     await bus.publish(event);
+    expect(sslQueue.upsertJobScheduler).toHaveBeenCalledWith(
+      id,
+      { every: 86_400_000 },
+      expect.objectContaining({ name: 'ssl.check' }),
+    );
     expect(queue.upsertJobScheduler).toHaveBeenCalledTimes(2);
     expect(queue.upsertJobScheduler).toHaveBeenLastCalledWith(
       id,
@@ -122,6 +135,7 @@ describe('monitor scheduling', () => {
       payload: { ownerId: id, monitor: { ...monitor, enabled: false } },
     });
     expect(queue.removeJobScheduler).toHaveBeenCalledWith(id);
+    expect(sslQueue.removeJobScheduler).toHaveBeenCalledWith(id);
     await bus.publish({ ...event, type: EVENT_NAMES.MONITOR_UPDATED });
     expect(queue.upsertJobScheduler).toHaveBeenCalledTimes(4);
     await bus.publish({
@@ -130,6 +144,7 @@ describe('monitor scheduling', () => {
       payload: { ownerId: id, projectId: id, monitorId: id },
     });
     expect(queue.removeJobScheduler).toHaveBeenCalledTimes(2);
+    expect(sslQueue.removeJobScheduler).toHaveBeenCalledTimes(2);
     expect(tx.monitorState.deleteMany).toHaveBeenCalledWith({
       where: { monitorId: id },
     });
@@ -146,6 +161,10 @@ describe('monitor scheduling', () => {
       removeJobScheduler: vi.fn().mockResolvedValue(true),
     };
     const bus = new InProcessEventBus();
+    const sslQueue = {
+      upsertJobScheduler: vi.fn().mockResolvedValue(undefined),
+      removeJobScheduler: vi.fn().mockResolvedValue(true),
+    };
     const tx = {
       $executeRaw: vi.fn().mockResolvedValue(1),
       deletedMonitor: { findUnique: vi.fn().mockResolvedValue(null) },
@@ -156,6 +175,7 @@ describe('monitor scheduling', () => {
       checkConfirmation: {
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
       },
+      sslCertificate: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
     };
     const db = {
       $transaction: (fn: (value: typeof tx) => Promise<boolean>) => fn(tx),
@@ -164,6 +184,7 @@ describe('monitor scheduling', () => {
       queue,
       bus,
       db as unknown as PrismaClient,
+      sslQueue,
     ).onModuleInit();
     await expect(
       bus.publish({
@@ -177,6 +198,10 @@ describe('monitor scheduling', () => {
   it('invalidates pending confirmations for a new revision even within the same millisecond', async () => {
     const newRevision = '550e8400-e29b-41d4-a716-446655440001';
     const queue = {
+      upsertJobScheduler: vi.fn().mockResolvedValue(undefined),
+      removeJobScheduler: vi.fn().mockResolvedValue(true),
+    };
+    const sslQueue = {
       upsertJobScheduler: vi.fn().mockResolvedValue(undefined),
       removeJobScheduler: vi.fn().mockResolvedValue(true),
     };
@@ -202,6 +227,7 @@ describe('monitor scheduling', () => {
       queue,
       new InProcessEventBus(),
       db as unknown as PrismaClient,
+      sslQueue,
     );
     await service.handle({
       ...envelope,
@@ -238,6 +264,111 @@ describe('monitor scheduling', () => {
           correlationId: 'request-id',
           monitorRevision: newRevision,
           isRecheck: false,
+        },
+        opts: {
+          attempts: 5,
+          backoff: { type: 'exponential', delay: 1000 },
+          removeOnComplete: 100,
+          removeOnFail: 100,
+        },
+      },
+    );
+  });
+
+  it('removes SSL scheduling when an active monitor changes to HTTP', async () => {
+    const queue = {
+      upsertJobScheduler: vi.fn().mockResolvedValue(undefined),
+      removeJobScheduler: vi.fn().mockResolvedValue(true),
+    };
+    const sslQueue = {
+      upsertJobScheduler: vi.fn().mockResolvedValue(undefined),
+      removeJobScheduler: vi.fn().mockResolvedValue(true),
+    };
+    const tx = {
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      deletedMonitor: { findUnique: vi.fn().mockResolvedValue(null) },
+      monitorConfig: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        upsert: vi.fn().mockResolvedValue({}),
+      },
+      checkConfirmation: {
+        deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+      sslCertificate: { deleteMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    };
+    const db = {
+      $transaction: (fn: (value: typeof tx) => Promise<boolean>) => fn(tx),
+    };
+    const service = new SchedulerService(
+      queue,
+      new InProcessEventBus(),
+      db as unknown as PrismaClient,
+      sslQueue,
+    );
+    await service.handle({
+      ...envelope,
+      type: EVENT_NAMES.MONITOR_UPDATED,
+      payload: {
+        ownerId: id,
+        monitor: { ...monitor, url: 'http://example.com' },
+      },
+    });
+    expect(sslQueue.upsertJobScheduler).not.toHaveBeenCalled();
+    expect(sslQueue.removeJobScheduler).toHaveBeenCalledWith(id);
+    expect(tx.sslCertificate.deleteMany).toHaveBeenCalledWith({
+      where: { monitorId: id },
+    });
+    expect(queue.upsertJobScheduler).toHaveBeenCalledOnce();
+  });
+
+  it('recovers missing SSL schedules for existing active HTTPS monitors', async () => {
+    const check = {
+      monitor,
+      projectId: id,
+      ownerId: id,
+      correlationId: 'request-id',
+      monitorRevision: id,
+      isRecheck: false,
+    };
+    const checks = {
+      getJobSchedulers: vi
+        .fn()
+        .mockResolvedValue([{ key: id, template: { data: check } }]),
+    };
+    const ssl = {
+      getJobScheduler: vi.fn().mockResolvedValue(undefined),
+      upsertJobScheduler: vi.fn().mockResolvedValue(undefined),
+    };
+    const tx = {
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      deletedMonitor: { findUnique: vi.fn().mockResolvedValue(null) },
+      monitorConfig: {
+        findUnique: vi.fn().mockResolvedValue({
+          enabled: true,
+          revision: id,
+          updatedAt: new Date(monitor.updatedAt),
+        }),
+      },
+    };
+    const db = {
+      $transaction: (fn: (value: typeof tx) => Promise<void>) => fn(tx),
+    };
+    await new SslScheduleRecovery(
+      checks,
+      ssl,
+      db as unknown as PrismaClient,
+    ).onModuleInit();
+    expect(ssl.upsertJobScheduler).toHaveBeenCalledWith(
+      id,
+      { every: 86_400_000 },
+      {
+        name: 'ssl.check',
+        data: {
+          monitor,
+          projectId: id,
+          ownerId: id,
+          correlationId: 'request-id',
+          monitorRevision: id,
         },
         opts: {
           attempts: 5,

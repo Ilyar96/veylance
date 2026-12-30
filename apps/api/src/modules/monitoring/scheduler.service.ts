@@ -9,13 +9,15 @@ import {
   EVENT_NAMES,
   type CheckJob,
   type MonitorEvent,
+  type SslCheckJob,
 } from '@veylance/contracts';
 import type { PrismaClient } from '@veylance/db';
 import type { Queue } from 'bullmq';
 import { InProcessEventBus } from '../../common/event-publisher.js';
+import { scheduleSsl } from './ssl-schedules.js';
+import { CHECKS_QUEUE, MONITORING_DB, SSL_CHECKS_QUEUE } from './tokens.js';
 
-export const CHECKS_QUEUE = Symbol('CHECKS_QUEUE');
-export const MONITORING_DB = Symbol('MONITORING_DB');
+export { CHECKS_QUEUE, MONITORING_DB, SSL_CHECKS_QUEUE } from './tokens.js';
 
 @Injectable()
 export class SchedulerService implements OnModuleInit, OnModuleDestroy {
@@ -29,6 +31,11 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
     >,
     @Inject(InProcessEventBus) private readonly events: InProcessEventBus,
     @Inject(MONITORING_DB) private readonly db: PrismaClient,
+    @Inject(SSL_CHECKS_QUEUE)
+    private readonly sslQueue: Pick<
+      Queue<SslCheckJob>,
+      'upsertJobScheduler' | 'removeJobScheduler'
+    >,
   ) {}
 
   onModuleInit(): void {
@@ -52,8 +59,11 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
         await tx.monitorState.deleteMany({ where: { monitorId } });
         await tx.checkConfirmation.deleteMany({ where: { monitorId } });
         await tx.monitorConfig.deleteMany({ where: { monitorId } });
+        await tx.sslCertificate.deleteMany({ where: { monitorId } });
+        await tx.sslExpiryEvent.deleteMany({ where: { monitorId } });
       });
       await this.queue.removeJobScheduler(monitorId);
+      await this.sslQueue.removeJobScheduler(monitorId);
       return;
     }
     const { monitor, ownerId } = event.payload;
@@ -91,11 +101,17 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
           revision: event.eventId,
         },
       });
+      if (new URL(monitor.url).protocol !== 'https:') {
+        await tx.sslCertificate.deleteMany({
+          where: { monitorId: monitor.id },
+        });
+      }
       return true;
     });
     if (!current) return;
     if (!monitor.enabled) {
       await this.queue.removeJobScheduler(monitor.id);
+      await this.sslQueue.removeJobScheduler(monitor.id);
       return;
     }
     await this.queue.upsertJobScheduler(
@@ -119,5 +135,16 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
         },
       },
     );
+    if (new URL(monitor.url).protocol === 'https:') {
+      await scheduleSsl(this.sslQueue, {
+        monitor,
+        projectId: monitor.projectId,
+        ownerId,
+        correlationId: event.correlationId,
+        monitorRevision: event.eventId,
+      });
+    } else {
+      await this.sslQueue.removeJobScheduler(monitor.id);
+    }
   }
 }

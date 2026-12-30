@@ -9,6 +9,15 @@ export function createEmailCounter(registry: Registry) {
   });
 }
 
+export function createSslCounter(registry: Registry) {
+  return new Counter({
+    name: 'veylance_ssl_checks_total',
+    help: 'SSL certificate check attempts by outcome',
+    labelNames: ['outcome'] as const,
+    registers: [registry],
+  });
+}
+
 export function createMetrics(): Registry {
   const registry = new Registry();
   collectDefaultMetrics({ register: registry });

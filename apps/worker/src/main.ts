@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import {
   createEmailCounter,
+  createSslCounter,
   createMetrics,
   createLogger,
   createNestLogger,
@@ -11,6 +12,7 @@ import { loadEnv } from './config/env.js';
 import { ChecksModule } from './modules/checks/checks.module.js';
 import { IncidentsModule } from './modules/incidents/incidents.module.js';
 import { NotificationsModule } from './modules/notifications/notifications.module.js';
+import { SslModule } from './modules/ssl/ssl.module.js';
 import {
   OperationsModule,
   OperationsService,
@@ -25,6 +27,7 @@ async function bootstrap(): Promise<void> {
     imports: [
       OperationsModule.configure(env, logger, metrics),
       ChecksModule.configure(env, logger),
+      SslModule.configure(env, logger, createSslCounter(metrics)),
       IncidentsModule.configure(env, logger),
       NotificationsModule.configure(env, logger, createEmailCounter(metrics)),
     ],

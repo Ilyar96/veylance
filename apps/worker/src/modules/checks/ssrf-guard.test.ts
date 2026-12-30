@@ -3,7 +3,10 @@ import { once } from 'node:events';
 import { get as httpsGet } from 'node:https';
 import { createServer as createTlsServer } from 'node:tls';
 import { describe, expect, it, vi } from 'vitest';
-import { preparePinnedRequest, SsrfBlockedError } from './ssrf-guard.js';
+import {
+  preparePinnedRequest,
+  SsrfBlockedError,
+} from '../../common/ssrf-guard.js';
 
 describe('SSRF guard', () => {
   it.each([

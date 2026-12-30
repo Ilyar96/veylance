@@ -1,6 +1,7 @@
 export * from './events.js';
 export * from './queues.js';
 export * from './checks.js';
+export * from './ssl.js';
 export * from './check-result.js';
 export * from './check-completed.js';
 export * from './incident-event.js';

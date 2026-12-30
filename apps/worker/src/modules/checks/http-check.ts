@@ -7,7 +7,10 @@ import type {
   CheckTimings,
   Monitor,
 } from '@veylance/contracts';
-import { preparePinnedRequest, SsrfBlockedError } from './ssrf-guard.js';
+import {
+  preparePinnedRequest,
+  SsrfBlockedError,
+} from '../../common/ssrf-guard.js';
 
 const MAX_REDIRECTS = 5;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
