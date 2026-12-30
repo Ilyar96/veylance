@@ -13,6 +13,7 @@
 - `pnpm infra:up`, `pnpm infra:down`, `pnpm infra:logs` — запуск с ожиданием готовности, остановка и просмотр логов инфраструктуры.
 - `pnpm stack:up`, `pnpm stack:down` — сборка и запуск полного Compose-стека с миграциями, остановка без удаления данных.
 - `pnpm db:generate`, `pnpm db:migrate`, `pnpm db:deploy` — генерация Prisma-клиента, создание и применение миграций в разработке, применение миграций без диалогов.
+- `pnpm db:seed:demo <owner-uuid>` — добавление демонстрационной истории в локальную базу после подтверждения; не использовать в production.
 - `pnpm auth:generate-key` — генерация приватного ES256-ключа и `kid` для локальной настройки; вывод содержит секрет.
 
 На Windows при ограничениях политики PowerShell используйте `pnpm.cmd` вместо `pnpm`. Тесты есть в `packages/contracts`, `packages/observability`, `apps/api`, `apps/worker`, `apps/mock-target` и `apps/web`.

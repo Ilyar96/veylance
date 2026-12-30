@@ -2,10 +2,13 @@ import { BadRequestException, Inject, NotFoundException } from '@nestjs/common';
 import {
   CheckHistoryItemSchema,
   CurrentMonitorStatusSchema,
+  MonitorStatsSchema,
   type CheckHistoryItem,
   type CursorPage,
   type CursorPaginationQuery,
   type CurrentMonitorStatus,
+  type MonitorStats,
+  type MonitorStatsQuery,
 } from '@veylance/contracts';
 import type { PrismaClient } from '@veylance/db';
 import { cursorPage, decodeCursor } from '../../common/cursor-pagination.js';
@@ -33,6 +36,28 @@ interface HistoryRow {
   totalMs: number | null;
   error: string | null;
   isRecheck: boolean | null;
+}
+
+interface StatsRow {
+  bucket: Date;
+  checks: number;
+  available: number;
+  avgLatencyMs: number | null;
+  p95LatencyMs: number | null;
+  totalChecks: number;
+  totalAvailable: number;
+  totalAvgLatencyMs: number | null;
+  totalP95LatencyMs: number | null;
+}
+
+const RANGE_HOURS: Record<MonitorStatsQuery['range'], number> = {
+  '24h': 24,
+  '7d': 168,
+  '30d': 720,
+};
+
+function uptime(checks: number, available: number): number | null {
+  return checks === 0 ? null : (100 * available) / checks;
 }
 
 export class MonitoringReadService {
@@ -111,5 +136,76 @@ export class MonitoringReadService {
       ),
       nextCursor: page.nextCursor,
     };
+  }
+
+  async stats(
+    ownerId: string,
+    monitorId: string,
+    range: MonitorStatsQuery['range'],
+  ): Promise<MonitorStats> {
+    const hour = 60 * 60 * 1000;
+    const end = new Date(Math.floor(Date.now() / hour) * hour + hour);
+    const start = new Date(end.getTime() - RANGE_HOURS[range] * hour);
+    const rows = await this.db.$queryRaw<StatsRow[]>`
+      WITH owned AS (
+        SELECT m.monitor_id
+        FROM monitoring.monitor_ownership m
+        JOIN monitoring.project_ownership p ON p.project_id = m.project_id
+        WHERE m.monitor_id = ${monitorId}::uuid AND p.owner_id = ${ownerId}::uuid
+      ),
+      stats AS MATERIALIZED (
+        SELECT s.bucket, s.checks, s.available_checks, s.avg_latency_ms, s.latency_values
+        FROM monitoring.check_results_hourly_distribution s
+        WHERE s.monitor_id = ${monitorId}::uuid
+          AND s.bucket >= ${start}::timestamptz AND s.bucket < ${end}::timestamptz
+          AND EXISTS (SELECT 1 FROM owned)
+      ),
+      summary AS (
+        SELECT COALESCE(sum(checks), 0)::float8 AS checks,
+               COALESCE(sum(available_checks), 0)::float8 AS available,
+               sum(avg_latency_ms * checks) / NULLIF(sum(checks), 0) AS avg_latency_ms
+        FROM stats
+      ),
+      percentile AS (
+        SELECT percentile_cont(0.95) WITHIN GROUP (ORDER BY value) AS p95
+        FROM stats s CROSS JOIN LATERAL unnest(s.latency_values) AS value
+      )
+      SELECT buckets.bucket, COALESCE(s.checks, 0)::float8 AS checks,
+             COALESCE(s.available_checks, 0)::float8 AS available,
+             s.avg_latency_ms AS "avgLatencyMs",
+             (SELECT percentile_cont(0.95) WITHIN GROUP (ORDER BY value)
+              FROM unnest(s.latency_values) AS value) AS "p95LatencyMs",
+             summary.checks AS "totalChecks", summary.available AS "totalAvailable",
+             summary.avg_latency_ms AS "totalAvgLatencyMs",
+             percentile.p95 AS "totalP95LatencyMs"
+      FROM owned
+      CROSS JOIN generate_series(
+        ${start}::timestamptz, ${end}::timestamptz - INTERVAL '1 hour', INTERVAL '1 hour'
+      ) AS buckets(bucket)
+      CROSS JOIN summary CROSS JOIN percentile
+      LEFT JOIN stats s ON s.bucket = buckets.bucket
+      ORDER BY buckets.bucket
+    `;
+    const first = rows[0];
+    if (!first) throw new NotFoundException();
+    return MonitorStatsSchema.parse({
+      monitorId,
+      range,
+      from: start.toISOString(),
+      to: end.toISOString(),
+      summary: {
+        checks: first.totalChecks,
+        uptimePercent: uptime(first.totalChecks, first.totalAvailable),
+        avgLatencyMs: first.totalAvgLatencyMs,
+        p95LatencyMs: first.totalP95LatencyMs,
+      },
+      points: rows.map((row) => ({
+        bucket: row.bucket.toISOString(),
+        checks: row.checks,
+        uptimePercent: uptime(row.checks, row.available),
+        avgLatencyMs: row.avgLatencyMs,
+        p95LatencyMs: row.p95LatencyMs,
+      })),
+    });
   }
 }

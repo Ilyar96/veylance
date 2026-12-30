@@ -16,6 +16,7 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
+    "db:seed:demo": "pnpm db:generate && pnpm build && node scripts/seed-demo.mjs",
     "build": "tsc -p tsconfig.build.json",
     "lint": "eslint --flag v10_config_lookup_from_file .",
     "typecheck": "tsc --noEmit",

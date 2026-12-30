@@ -20,8 +20,11 @@ import {
   CursorPaginationQuerySchema,
   ErrorResponseSchema,
   CurrentMonitorStatusSchema,
+  MonitorStatsQuerySchema,
+  MonitorStatsSchema,
   createCursorPageSchema,
   type CursorPaginationQuery,
+  type MonitorStatsQuery,
 } from '@veylance/contracts';
 import { z } from 'zod';
 import { AccessTokenGuard, CurrentUser } from '../../common/access-token.js';
@@ -32,6 +35,11 @@ class PaginationDto implements CursorPaginationQuery {
   static readonly schema = CursorPaginationQuerySchema;
   declare cursor?: string;
   declare limit: number;
+}
+
+class StatsDto implements MonitorStatsQuery {
+  static readonly schema = MonitorStatsQuerySchema;
+  declare range: MonitorStatsQuery['range'];
 }
 
 function openApiObject(schema: z.ZodType): SchemaObject {
@@ -98,5 +106,21 @@ export class MonitoringReadController {
     @Query(new ZodValidationPipe(PaginationDto.schema)) query: PaginationDto,
   ) {
     return this.monitoring.history(userId, id, query);
+  }
+
+  @Get('monitors/:id/stats')
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiQuery({ name: 'range', enum: ['24h', '7d', '30d'], required: false })
+  @ApiResponse({
+    status: 200,
+    description: 'Hourly monitor statistics',
+    schema: openApiObject(MonitorStatsSchema),
+  })
+  stats(
+    @CurrentUser() userId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query(new ZodValidationPipe(StatsDto.schema)) query: StatsDto,
+  ) {
+    return this.monitoring.stats(userId, id, query.range);
   }
 }

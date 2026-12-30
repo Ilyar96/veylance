@@ -16,6 +16,7 @@
     "db:generate": "pnpm --filter @veylance/db db:generate",
     "db:migrate": "pnpm --filter @veylance/db db:migrate",
     "db:deploy": "pnpm --filter @veylance/db db:deploy",
+    "db:seed:demo": "pnpm --filter @veylance/db db:seed:demo",
     "auth:generate-key": "node apps/api/scripts/generate-jwt-key.mjs",
     "infra:up": "docker compose --project-directory . -f infra/compose/docker-compose.yml --profile infra up -d --wait --wait-timeout 180",
     "infra:down": "docker compose --project-directory . -f infra/compose/docker-compose.yml --profile infra down",

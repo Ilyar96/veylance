@@ -60,6 +60,16 @@ Compose из `COMPOSE_PROJECT_NAME` (по умолчанию — каталог 
 
 Интеграционный тест TimescaleDB применяет миграции к чистой базе и к базе с существующими результатами, сравнивает агрегаты с исходными данными и проверяет изоляцию мониторов, обновление, свежие данные, сжатие и сохранение агрегатов после удаления чанков.
 
+Для отдельного измерения статистики на демо-сиде используйте работающий Docker, предварительно соберите зависимости (`pnpm --filter @veylance/contracts build` и `pnpm --filter @veylance/db build`) и запустите в PowerShell:
+
+```powershell
+$env:VEYLANCE_STATS_BENCHMARK = '1'
+pnpm.cmd --filter @veylance/api exec vitest run --disableConsoleIntercept --config vitest.e2e.config.ts -t "measures statistics against the demo seed"
+Remove-Item Env:VEYLANCE_STATS_BENCHMARK
+```
+
+Тест создаёт отдельные контейнеры, запускает сид на временной базе и измеряет шесть прогретых HTTP-запросов за 30 дней. Предел 100 мс относится к этому набору и окружению, а не к произвольной нагрузке.
+
 Realtime e2e проверяют авторизацию сокетов, истечение токена, origin и изоляцию
 комнат на двух API, а также получение обновлений и переходов инцидентов от
 реального worker при переключении локальной тестовой цели.

@@ -25,5 +25,31 @@ export const CheckHistoryItemSchema = z.object({
   isRecheck: z.boolean(),
 });
 
+export const MonitorStatsRangeSchema = z.enum(['24h', '7d', '30d']);
+
+export const MonitorStatsQuerySchema = z.object({
+  range: MonitorStatsRangeSchema.default('24h'),
+});
+
+const MonitorStatsValuesSchema = z.object({
+  checks: z.number().int().nonnegative().safe(),
+  uptimePercent: z.number().min(0).max(100).nullable(),
+  avgLatencyMs: z.number().nonnegative().nullable(),
+  p95LatencyMs: z.number().nonnegative().nullable(),
+});
+
+export const MonitorStatsSchema = z.object({
+  monitorId: IdSchema,
+  range: MonitorStatsRangeSchema,
+  from: IsoDateTimeSchema,
+  to: IsoDateTimeSchema,
+  summary: MonitorStatsValuesSchema,
+  points: z.array(
+    MonitorStatsValuesSchema.extend({ bucket: IsoDateTimeSchema }),
+  ),
+});
+
 export type CurrentMonitorStatus = z.infer<typeof CurrentMonitorStatusSchema>;
 export type CheckHistoryItem = z.infer<typeof CheckHistoryItemSchema>;
+export type MonitorStatsQuery = z.infer<typeof MonitorStatsQuerySchema>;
+export type MonitorStats = z.infer<typeof MonitorStatsSchema>;

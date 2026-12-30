@@ -166,11 +166,17 @@ describe('TimescaleDB migrations', () => {
     expect(aggregates).toEqual([
       { view_name: 'check_results_daily', materialized_only: false },
       { view_name: 'check_results_hourly', materialized_only: false },
+      {
+        view_name: 'check_results_hourly_distribution',
+        materialized_only: true,
+      },
     ]);
     expect(jobs.map((job) => job.proc_name).sort()).toEqual([
       'policy_compression',
       'policy_refresh_continuous_aggregate',
       'policy_refresh_continuous_aggregate',
+      'policy_refresh_continuous_aggregate',
+      'policy_retention',
       'policy_retention',
     ]);
   });
@@ -205,6 +211,23 @@ describe('TimescaleDB migrations', () => {
     `;
     expect(daily[0]).toMatchObject({ checks: 4n, available_checks: 3n });
     expect(daily[0]?.p95_latency_ms).toBeCloseTo(89.5);
+    const distribution = await db.$queryRaw<
+      {
+        checks: bigint;
+        available_checks: bigint;
+        avg_latency_ms: number;
+        p95: number;
+      }[]
+    >`
+      SELECT checks, available_checks, avg_latency_ms,
+             (SELECT percentile_cont(0.95) WITHIN GROUP (ORDER BY value)
+              FROM unnest(latency_values) AS value) AS p95
+      FROM monitoring.check_results_hourly_distribution
+      WHERE monitor_id = ${monitorId}::uuid AND bucket = ${recentDate}
+    `;
+    expect(distribution).toEqual([
+      { checks: 3n, available_checks: 2n, avg_latency_ms: 20, p95: 29 },
+    ]);
     const other = await db.$queryRaw<
       { checks: bigint; available_checks: bigint }[]
     >`
@@ -247,6 +270,22 @@ describe('TimescaleDB migrations', () => {
       WHERE monitor_id = ${monitorId}::uuid AND bucket = time_bucket(INTERVAL '1 hour', now())
     `;
     expect(live).toEqual([{ checks: 1n }]);
+    const jobs = await db.$queryRaw<{ job_id: number }[]>`
+      SELECT j.job_id FROM timescaledb_information.jobs j
+      JOIN timescaledb_information.continuous_aggregates c
+        ON c.materialization_hypertable_schema = j.hypertable_schema
+       AND c.materialization_hypertable_name = j.hypertable_name
+      WHERE c.view_schema = 'monitoring'
+        AND c.view_name = 'check_results_hourly_distribution'
+        AND j.proc_name = 'policy_refresh_continuous_aggregate'
+    `;
+    expect(jobs).toHaveLength(1);
+    await sql(`CALL run_job(${jobs[0]!.job_id})`);
+    const materialized = await db.$queryRaw<{ checks: bigint }[]>`
+      SELECT checks FROM monitoring.check_results_hourly_distribution
+      WHERE monitor_id = ${monitorId}::uuid AND bucket = time_bucket(INTERVAL '1 hour', now())
+    `;
+    expect(materialized).toEqual([{ checks: 1n }]);
   });
 
   it('compresses older chunks while preserving reads and primary-key uniqueness', async () => {
@@ -299,7 +338,7 @@ describe('TimescaleDB migrations', () => {
       SELECT job_id FROM timescaledb_information.jobs
       WHERE proc_name = 'policy_refresh_continuous_aggregate'
     `;
-    expect(refreshJobs).toHaveLength(2);
+    expect(refreshJobs).toHaveLength(3);
     for (const job of refreshJobs) await sql(`CALL run_job(${job.job_id})`);
     const after = await db.$queryRaw<{ source: string; checks: bigint }[]>`
       SELECT 'daily' AS source, checks FROM monitoring.check_results_daily

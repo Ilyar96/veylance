@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { channel } from 'node:diagnostics_channel';
 import { once } from 'node:events';
@@ -24,6 +24,7 @@ import {
   IncidentTimelineEventSchema,
   CurrentMonitorStatusSchema,
   CheckHistoryItemSchema,
+  MonitorStatsSchema,
   ErrorResponseSchema,
   UserSchema,
   createCursorPageSchema,
@@ -1087,6 +1088,217 @@ describe('Auth with PostgreSQL and Redis', () => {
     expect(await db.incidentProjectOwnership.count()).toBe(0);
   });
 
+  it('returns exact statistics and empty buckets only to the monitor owner', async () => {
+    if (!db) throw new Error('Test database unavailable');
+    const ownerId = await register();
+    const token = tokenSchema.parse((await login()).body).accessToken;
+    const otherCredentials = {
+      ...credentials,
+      email: 'stats-other@example.com',
+    };
+    await request(url)
+      .post('/api/auth/register')
+      .send(otherCredentials)
+      .expect(201);
+    const otherToken = tokenSchema.parse(
+      (
+        await request(url)
+          .post('/api/auth/login')
+          .set('X-Veylance-Request', '1')
+          .send(otherCredentials)
+          .expect(200)
+      ).body,
+    ).accessToken;
+    const project = await db.project.create({
+      data: { ownerId, name: 'Statistics' },
+    });
+    const monitor = await db.monitor.create({
+      data: {
+        projectId: project.id,
+        name: 'Site',
+        url: 'https://example.com',
+        method: 'GET',
+        intervalSeconds: 30,
+        timeoutSeconds: 10,
+        expectedStatusCodes: [200],
+        headers: {},
+      },
+    });
+    const path = `/api/monitors/${monitor.id}/stats`;
+    const empty = MonitorStatsSchema.parse(
+      (await request(url).get(path).auth(token, { type: 'bearer' }).expect(200))
+        .body,
+    );
+    expect(empty.range).toBe('24h');
+    expect(empty.points).toHaveLength(24);
+    expect(empty.summary).toEqual({
+      checks: 0,
+      uptimePercent: null,
+      avgLatencyMs: null,
+      p95LatencyMs: null,
+    });
+    const now = Date.now();
+    await db.checkResult.createMany({
+      data: [
+        { hours: 2, status: 'up', latency: 10 },
+        { hours: 2, status: 'degraded', latency: 20 },
+        { hours: 3, status: 'down', latency: 40 },
+        { hours: 29, status: 'up', latency: 90 },
+        { hours: 200, status: 'down', latency: 400 },
+      ].map(({ hours, status, latency }, index) => ({
+        monitorId: monitor.id,
+        checkedAt: new Date(now - hours * 3_600_000 - index * 1_000),
+        status,
+        dnsMs: 1,
+        totalMs: latency,
+      })),
+    });
+    const pending = MonitorStatsSchema.parse(
+      (await request(url).get(path).auth(token, { type: 'bearer' }).expect(200))
+        .body,
+    );
+    expect(pending.summary.checks).toBe(0);
+    await db.$executeRaw`
+      CALL refresh_continuous_aggregate(
+        'monitoring.check_results_hourly_distribution', ${new Date(now - 210 * 3_600_000)}::timestamptz,
+        time_bucket(INTERVAL '1 hour', now()) + INTERVAL '1 hour'
+      )
+    `;
+    await request(url).get(path).expect(401);
+    await request(url)
+      .get(path)
+      .auth(otherToken, { type: 'bearer' })
+      .expect(404);
+    await request(url)
+      .get(path)
+      .query({ range: 'invalid' })
+      .auth(token, { type: 'bearer' })
+      .expect(400);
+
+    for (const [range, count] of [
+      ['24h', 24],
+      ['7d', 168],
+      ['30d', 720],
+    ] as const) {
+      const response = await request(url)
+        .get(path)
+        .query({ range })
+        .auth(token, { type: 'bearer' })
+        .expect(200);
+      const stats = MonitorStatsSchema.parse(response.body);
+      expect(stats.points).toHaveLength(count);
+      expect(stats.points.some((point) => point.checks === 0)).toBe(true);
+      expect(stats.points.find((point) => point.checks === 0)).toMatchObject({
+        uptimePercent: null,
+        avgLatencyMs: null,
+        p95LatencyMs: null,
+      });
+      const [direct] = await db.$queryRaw<
+        { checks: number; available: number; average: number; p95: number }[]
+      >`
+        SELECT count(*)::float8 AS checks,
+               count(*) FILTER (WHERE status IN ('up', 'degraded'))::float8 AS available,
+               avg(total_ms) AS average,
+               percentile_cont(0.95) WITHIN GROUP (ORDER BY total_ms) AS p95
+        FROM monitoring.check_results
+        WHERE monitor_id = ${monitor.id}::uuid
+          AND checked_at >= ${new Date(stats.from)} AND checked_at < ${new Date(stats.to)}
+      `;
+      expect(direct).toBeDefined();
+      expect(stats.summary.checks).toBe(direct!.checks);
+      expect(stats.summary.uptimePercent).toBeCloseTo(
+        (100 * direct!.available) / direct!.checks,
+      );
+      expect(stats.summary.avgLatencyMs).toBeCloseTo(direct!.average);
+      expect(stats.summary.p95LatencyMs).toBeCloseTo(direct!.p95);
+    }
+  });
+
+  it('refuses the demo seed in production and without confirmation', async () => {
+    if (!db || !postgres) throw new Error('Test database unavailable');
+    const ownerId = await register();
+    const script = fileURLToPath(
+      new URL('../../../packages/db/scripts/seed-demo.mjs', import.meta.url),
+    );
+    for (const [nodeEnv, input, message] of [
+      ['production', 'SEED\n', 'disabled in production'],
+      ['test', 'NO\n', 'not confirmed'],
+    ] as const) {
+      const result = spawnSync(process.execPath, [script, ownerId], {
+        input,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          DATABASE_URL: postgres.getConnectionUri(),
+          NODE_ENV: nodeEnv,
+        },
+      });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain(message);
+    }
+    expect(await db.project.count()).toBe(0);
+  });
+
+  it.skipIf(process.env.VEYLANCE_STATS_BENCHMARK !== '1')(
+    'measures statistics against the demo seed',
+    async () => {
+      if (!db || !postgres) throw new Error('Test database unavailable');
+      const ownerId = await register();
+      const token = tokenSchema.parse((await login()).body).accessToken;
+      const seed = spawn(
+        process.execPath,
+        [
+          fileURLToPath(
+            new URL(
+              '../../../packages/db/scripts/seed-demo.mjs',
+              import.meta.url,
+            ),
+          ),
+          ownerId,
+        ],
+        {
+          env: {
+            ...process.env,
+            DATABASE_URL: postgres.getConnectionUri(),
+            NODE_ENV: 'test',
+          },
+          stdio: ['pipe', 'pipe', 'pipe'],
+        },
+      );
+      let output = '';
+      seed.stdout.setEncoding('utf8').on('data', (data: string) => {
+        output += data;
+      });
+      seed.stderr.setEncoding('utf8').on('data', (data: string) => {
+        output += data;
+      });
+      seed.stdin.end('SEED\n');
+      const [code] = (await once(seed, 'close')) as [number | null];
+      if (code !== 0) throw new Error(`Demo seed failed: ${output}`);
+      const project = await db.project.findFirstOrThrow({
+        where: { ownerId, name: 'Demo statistics' },
+        include: { monitors: true },
+      });
+      const monitor = project.monitors[0];
+      if (!monitor) throw new Error('Demo monitor missing');
+      const times: number[] = [];
+      for (let index = 0; index < 7; index += 1) {
+        const start = performance.now();
+        const response = await request(url)
+          .get(`/api/monitors/${monitor.id}/stats?range=30d`)
+          .auth(token, { type: 'bearer' })
+          .expect(200);
+        const elapsed = performance.now() - start;
+        const stats = MonitorStatsSchema.parse(response.body);
+        expect(stats.summary.checks).toBeGreaterThan(80_000);
+        if (index > 0) times.push(elapsed);
+      }
+      console.info('Demo seed stats HTTP times (ms):', times);
+      expect(Math.max(...times)).toBeLessThan(100);
+    },
+    180_000,
+  );
+
   it('reads confirmed statuses and paginates history only for the current owner', async () => {
     if (!db) throw new Error('Test database unavailable');
     const ownerId = await register();
@@ -1367,6 +1579,7 @@ describe('Auth with PostgreSQL and Redis', () => {
       'get',
     );
     expect(paths['/api/monitors/{id}/checks']).toHaveProperty('get');
+    expect(paths['/api/monitors/{id}/stats']).toHaveProperty('get');
     await request(url).get('/docs').expect(200);
   });
 
