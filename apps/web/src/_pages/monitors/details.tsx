@@ -34,7 +34,13 @@ import {
   TableHeader,
   TableRow,
 } from '@/shared/ui/table';
-import { fetchChecks, fetchMonitor, fetchStatuses } from './api';
+import {
+  fetchCertificates,
+  fetchChecks,
+  fetchMonitor,
+  fetchStatuses,
+} from './api';
+import { CertificateDetails, currentCertificate } from './certificate';
 import { formatDuration, statusLabels } from './model';
 import { MonitorDelete } from './monitor-delete';
 import { MonitorFormDialog } from './monitor-form';
@@ -188,6 +194,12 @@ export function MonitorDetailsPage({
     enabled: available,
     refetchInterval: interval,
   });
+  const certificates = useQuery({
+    queryKey: ['ssl-certificates', projectId],
+    queryFn: () => fetchCertificates(projectId),
+    enabled: available && monitor.data?.url.startsWith('https:'),
+    refetchInterval: 30_000,
+  });
   const history = useInfiniteQuery({
     queryKey: ['monitor-checks', monitorId],
     queryFn: ({ pageParam }) => fetchChecks(monitorId, pageParam),
@@ -321,6 +333,19 @@ export function MonitorDetailsPage({
           <ErrorState onRetry={() => void monitor.refetch()} />
         )}
       </header>
+      {new URL(current.url).protocol === 'https:' && (
+        <section>
+          {certificates.isPending ? (
+            <Skeleton label="Загрузка сертификата" />
+          ) : certificates.isError ? (
+            <ErrorState onRetry={() => void certificates.refetch()} />
+          ) : (
+            <CertificateDetails
+              certificate={currentCertificate(current, certificates.data ?? [])}
+            />
+          )}
+        </section>
+      )}
       {available && (
         <MonitorIncidents projectId={projectId} monitorId={monitorId} />
       )}

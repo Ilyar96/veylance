@@ -12,6 +12,7 @@ import {
 import { createPrismaClient, type PrismaClient } from '@veylance/db';
 import {
   createLogger,
+  type createMetrics,
   createQueueConnection,
   QUEUE_PREFIX,
 } from '@veylance/observability';
@@ -23,6 +24,7 @@ import { MonitoringReadService } from './monitoring-read.service.js';
 import {
   REALTIME_ENV,
   REALTIME_LOGGER,
+  REALTIME_METRICS,
   REALTIME_PROJECT_ACCESS,
   MonitoringProjectAccess,
   RealtimeGateway,
@@ -58,6 +60,7 @@ export class MonitoringModule {
   static configure(
     env: Env,
     logger: ReturnType<typeof createLogger>,
+    metrics: ReturnType<typeof createMetrics>,
   ): DynamicModule {
     const connection = createQueueConnection(env.REDIS_URL, false);
     connection.on('error', () => logger.error('Checks Redis connection error'));
@@ -89,6 +92,7 @@ export class MonitoringModule {
         MonitoringReadService,
         { provide: REALTIME_ENV, useValue: env },
         { provide: REALTIME_LOGGER, useValue: logger },
+        { provide: REALTIME_METRICS, useValue: metrics },
         { provide: REALTIME_PROJECT_ACCESS, useClass: MonitoringProjectAccess },
         RealtimeGateway,
         QueueCleanup,

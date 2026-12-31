@@ -40,3 +40,19 @@ export const SslExpiringSchema = z
   .strict();
 
 export type SslExpiring = z.infer<typeof SslExpiringSchema>;
+
+export const SslCertificateSummarySchema = z.object({
+  monitorId: IdSchema,
+  origin: z.string().nullable(),
+  checkedAt: IsoDateTimeSchema,
+  validTo: IsoDateTimeSchema.nullable(),
+  expired: z.boolean().nullable(),
+  daysRemaining: z.number().int().nullable(),
+  issuer: z
+    .record(z.string(), z.union([z.string(), z.array(z.string())]))
+    .nullable(),
+  trustError: z.string().nullable(),
+  lastError: z.string().nullable(),
+});
+
+export type SslCertificateSummary = z.infer<typeof SslCertificateSummarySchema>;

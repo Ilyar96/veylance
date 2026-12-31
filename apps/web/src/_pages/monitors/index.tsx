@@ -6,7 +6,11 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { CreateProjectRequestSchema, ProjectSchema } from '@veylance/contracts';
+import {
+  CreateProjectRequestSchema,
+  ProjectSchema,
+  type SslCertificateSummary,
+} from '@veylance/contracts';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -34,7 +38,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/shared/ui/table';
-import { fetchMonitors, fetchStatuses } from './api';
+import { fetchCertificates, fetchMonitors, fetchStatuses } from './api';
+import { CertificateBadge, currentCertificate } from './certificate';
 import {
   combineMonitors,
   formatDuration,
@@ -143,9 +148,11 @@ function IncidentMark({ show }: { show: boolean }) {
 function MonitorList({
   rows,
   openIncidents,
+  certificates,
 }: {
   rows: MonitorRow[];
   openIncidents: ReadonlySet<string>;
+  certificates: SslCertificateSummary[];
 }) {
   return (
     <>
@@ -165,6 +172,9 @@ function MonitorList({
                 {row.monitor.url}
               </CardDescription>
               <IncidentMark show={openIncidents.has(row.monitor.id)} />
+              <CertificateBadge
+                certificate={currentCertificate(row.monitor, certificates)}
+              />
             </CardHeader>
             <CardContent>
               <div className="grid gap-3 @sm:grid-cols-2">
@@ -216,6 +226,9 @@ function MonitorList({
                   </div>
                   <div className="break-all text-subtle">{row.monitor.url}</div>
                   <IncidentMark show={openIncidents.has(row.monitor.id)} />
+                  <CertificateBadge
+                    certificate={currentCertificate(row.monitor, certificates)}
+                  />
                 </TableCell>
                 <TableCell className="whitespace-normal">
                   <Status status={row.status} />
@@ -262,6 +275,11 @@ function ProjectMonitors({ projectId }: { projectId: string }) {
     refetchInterval: polling ? 30_000 : false,
   });
   const openIncidents = useOpenMonitorIds(projectId);
+  const certificates = useQuery({
+    queryKey: ['ssl-certificates', projectId],
+    queryFn: () => fetchCertificates(projectId),
+    refetchInterval: 30_000,
+  });
   const rows = combineMonitors(
     monitors.data?.pages.flatMap((page) => page.items) ?? [],
     statuses.data ?? [],
@@ -326,13 +344,21 @@ function ProjectMonitors({ projectId }: { projectId: string }) {
       {openIncidents.isError && (
         <ErrorState onRetry={() => void openIncidents.refetch()} />
       )}
+      {certificates.isError && (
+        <ErrorState onRetry={() => void certificates.refetch()} />
+      )}
+      {certificates.isPending && <Skeleton label="Загрузка сертификатов" />}
       {openIncidents.isPending && (
         <Skeleton label="Загрузка открытых инцидентов" />
       )}
       {monitors.data && statuses.isSuccess && openIncidents.data && (
         <>
           {filtered.length ? (
-            <MonitorList rows={filtered} openIncidents={openIncidents.data} />
+            <MonitorList
+              rows={filtered}
+              openIncidents={openIncidents.data}
+              certificates={certificates.data ?? []}
+            />
           ) : (
             <EmptyState
               title={

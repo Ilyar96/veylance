@@ -6,13 +6,15 @@ import {
 import {
   QUEUE_NAMES,
   type DeliveryJob,
-  type IncidentEvent,
+  type NotificationEvent,
   type TestJob,
 } from '@veylance/contracts';
 import { createPrismaClient, type PrismaClient } from '@veylance/db';
 import {
   type createLogger,
   type createEmailCounter,
+  type createNotificationCounter,
+  type createJobFailureCounter,
   createQueueConnection,
   QUEUE_PREFIX,
 } from '@veylance/observability';
@@ -28,9 +30,26 @@ import {
 
 type Logger = ReturnType<typeof createLogger>;
 type EmailCounter = ReturnType<typeof createEmailCounter>;
+type NotificationCounter = ReturnType<typeof createNotificationCounter>;
+
+export function instrumentSender<T extends unknown[]>(
+  sender: (...args: T) => Promise<void>,
+  counter: NotificationCounter,
+  channel: 'email' | 'telegram',
+): (...args: T) => Promise<void> {
+  return async (...args) => {
+    try {
+      await sender(...args);
+    } catch (error) {
+      counter.inc({ channel, outcome: 'failed' });
+      throw error;
+    }
+    counter.inc({ channel, outcome: 'sent' });
+  };
+}
 
 export async function processQueuedNotification(
-  job: Job<DeliveryJob | TestJob | IncidentEvent>,
+  job: Job<DeliveryJob | TestJob | NotificationEvent>,
   token: string | undefined,
   db: PrismaClient,
   queue: Queue<DeliveryJob>,
@@ -60,9 +79,16 @@ class NotificationsProcessor implements OnModuleDestroy {
   private readonly db;
   private readonly queue;
   private readonly worker;
+  private readonly sslWorker;
   private readonly telegram;
 
-  constructor(env: Env, logger: Logger, counter: EmailCounter) {
+  constructor(
+    env: Env,
+    logger: Logger,
+    counter: EmailCounter,
+    notificationCounter: NotificationCounter,
+    failures: ReturnType<typeof createJobFailureCounter>,
+  ) {
     this.db = createPrismaClient({ connectionString: env.DATABASE_URL });
     this.connection = createQueueConnection(env.REDIS_URL, true);
     this.producer = createQueueConnection(env.REDIS_URL, false);
@@ -80,8 +106,16 @@ class NotificationsProcessor implements OnModuleDestroy {
         removeOnFail: 100,
       },
     });
-    const send = createEmailSender(env, counter);
-    const sendTelegram = createTelegramSender(env);
+    const send = instrumentSender(
+      createEmailSender(env, counter),
+      notificationCounter,
+      'email',
+    );
+    const sendTelegram = instrumentSender(
+      createTelegramSender(env),
+      notificationCounter,
+      'telegram',
+    );
     this.telegram = new TelegramPollingService(
       env,
       this.db,
@@ -89,7 +123,7 @@ class NotificationsProcessor implements OnModuleDestroy {
       logger,
     );
     this.telegram.start();
-    this.worker = new Worker<DeliveryJob | TestJob | IncidentEvent>(
+    this.worker = new Worker<DeliveryJob | TestJob | NotificationEvent>(
       QUEUE_NAMES.NOTIFICATIONS,
       (job, token) =>
         processQueuedNotification(
@@ -106,6 +140,31 @@ class NotificationsProcessor implements OnModuleDestroy {
         limiter: { max: 30, duration: 1000 },
       },
     );
+    this.sslWorker = new Worker<NotificationEvent>(
+      QUEUE_NAMES.SSL_EVENTS,
+      (job, token) =>
+        processQueuedNotification(
+          job,
+          token,
+          this.db,
+          this.queue,
+          send,
+          sendTelegram,
+        ),
+      { connection: this.connection, prefix: QUEUE_PREFIX },
+    );
+    this.sslWorker.on('error', () => logger.error('SSL events worker error'));
+    this.sslWorker.on('failed', (job, error) => {
+      failures.inc({ queue: QUEUE_NAMES.SSL_EVENTS });
+      logger.error(
+        {
+          jobId: job?.id,
+          correlationId: job?.data?.correlationId,
+          error: error.message,
+        },
+        'SSL event failed',
+      );
+    });
     this.connection.on('error', () =>
       logger.error('Notifications Redis connection error'),
     );
@@ -114,7 +173,8 @@ class NotificationsProcessor implements OnModuleDestroy {
     );
     this.queue.on('error', () => logger.error('Delivery queue error'));
     this.worker.on('error', () => logger.error('Notifications worker error'));
-    this.worker.on('failed', (job, error) =>
+    this.worker.on('failed', (job, error) => {
+      failures.inc({ queue: QUEUE_NAMES.NOTIFICATIONS });
       logger.error(
         {
           jobId: job?.id,
@@ -122,8 +182,8 @@ class NotificationsProcessor implements OnModuleDestroy {
           error: error.message,
         },
         'Notification failed',
-      ),
-    );
+      );
+    });
     this.worker.on('stalled', (jobId) =>
       logger.warn({ jobId }, 'Notification stalled'),
     );
@@ -131,6 +191,7 @@ class NotificationsProcessor implements OnModuleDestroy {
 
   async onModuleDestroy() {
     await this.telegram.close();
+    await this.sslWorker.close();
     await this.worker.close();
     await this.queue.close();
     this.connection.disconnect();
@@ -145,13 +206,21 @@ export class NotificationsModule {
     env: Env,
     logger: Logger,
     counter: EmailCounter,
+    notificationCounter: NotificationCounter,
+    failures: ReturnType<typeof createJobFailureCounter>,
   ): DynamicModule {
     return {
       module: NotificationsModule,
       providers: [
         {
           provide: NotificationsProcessor,
-          useValue: new NotificationsProcessor(env, logger, counter),
+          useValue: new NotificationsProcessor(
+            env,
+            logger,
+            counter,
+            notificationCounter,
+            failures,
+          ),
         },
       ],
     };

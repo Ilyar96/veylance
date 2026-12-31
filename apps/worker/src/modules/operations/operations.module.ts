@@ -11,6 +11,7 @@ import {
 } from '@veylance/observability';
 import { createServer, type Server } from 'node:http';
 import type { Env } from '../../config/env.js';
+import { QueueMetrics } from './queue-metrics.js';
 
 type Logger = ReturnType<typeof createLogger>;
 const SERVICE = Symbol('SERVICE');
@@ -18,6 +19,7 @@ const SERVICE = Symbol('SERVICE');
 class OperationsService implements OnModuleDestroy {
   private readonly health: HealthChecks;
   private readonly server: Server;
+  private readonly queueMetrics: QueueMetrics;
 
   constructor(
     env: Env,
@@ -25,6 +27,7 @@ class OperationsService implements OnModuleDestroy {
     private readonly metrics: ReturnType<typeof createMetrics>,
   ) {
     this.health = new HealthChecks(env.DATABASE_URL, env.REDIS_URL, logger);
+    this.queueMetrics = new QueueMetrics(env, logger, metrics);
     const middleware = correlationMiddleware(logger);
     this.server = createServer((request, response) =>
       middleware(request, response, () => {
@@ -42,7 +45,7 @@ class OperationsService implements OnModuleDestroy {
     );
   }
 
-  async listen(port: number): Promise<void> {
+  async listen(port: number): Promise<number> {
     await new Promise<void>((resolve, reject) => {
       this.server.once('error', reject);
       this.server.listen(port, () => {
@@ -50,6 +53,10 @@ class OperationsService implements OnModuleDestroy {
         resolve();
       });
     });
+    const address = this.server.address();
+    if (!address || typeof address === 'string')
+      throw new Error('Worker HTTP server has no TCP address');
+    return address.port;
   }
 
   private async handle(
@@ -80,6 +87,7 @@ class OperationsService implements OnModuleDestroy {
         this.server.close((error) => (error ? reject(error) : resolve())),
       );
     await this.health.close();
+    await this.queueMetrics.close();
   }
 }
 

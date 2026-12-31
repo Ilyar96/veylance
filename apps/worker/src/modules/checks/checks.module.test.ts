@@ -1,8 +1,14 @@
 import { EventEmitter } from 'node:events';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createLogger, QUEUE_PREFIX } from '@veylance/observability';
+import {
+  createCheckMetrics,
+  createJobFailureCounter,
+  createLogger,
+  createMetrics,
+  QUEUE_PREFIX,
+} from '@veylance/observability';
 import { parseEnv } from '../../config/env.js';
-import { ChecksModule } from './checks.module.js';
+import { ChecksModule, recordScheduleLag } from './checks.module.js';
 
 const mocks = vi.hoisted(() => ({
   workers: [] as { emit: (event: string, ...args: unknown[]) => boolean }[],
@@ -57,19 +63,23 @@ const env = parseEnv({
 
 describe('worker diagnostics', () => {
   let logs: string[];
+  let registry: ReturnType<typeof createMetrics>;
 
   beforeEach(() => {
     mocks.workers.length = 0;
     mocks.queues.length = 0;
     mocks.options.length = 0;
     logs = [];
+    registry = createMetrics();
     ChecksModule.configure(
       env,
       createLogger('info', { write: (line) => logs.push(line) }),
+      createCheckMetrics(registry),
+      createJobFailureCounter(registry),
     );
   });
 
-  it('logs failed jobs with their correlation ID and worker errors', () => {
+  it('records and logs failed jobs with their correlation ID and worker errors', async () => {
     mocks.workers[0]!.emit(
       'failed',
       { id: 'check-1', data: { correlationId: 'request-1' } },
@@ -88,6 +98,9 @@ describe('worker diagnostics', () => {
         }),
         expect.objectContaining({ error: 'worker error' }),
       ]),
+    );
+    expect(await registry.metrics()).toContain(
+      'veylance_job_failures_total{queue="checks"} 1',
     );
   });
 
@@ -132,5 +145,63 @@ describe('worker diagnostics', () => {
       lockDuration: 310_000,
       stalledInterval: 30_000,
     });
+  });
+
+  it('records scheduler lag once, excluding retries and non-periodic jobs', async () => {
+    const registry = createMetrics();
+    const metrics = createCheckMetrics(registry);
+    const logger = createLogger('silent');
+    recordScheduleLag(
+      {
+        id: 'repeat:scheduler:1100',
+        repeatJobKey: 'scheduler',
+        attemptsMade: 0,
+        processedOn: 1600,
+      },
+      metrics,
+      logger,
+    );
+    recordScheduleLag(
+      {
+        id: 'repeat:scheduler:1100',
+        repeatJobKey: 'scheduler',
+        attemptsMade: 1,
+        processedOn: 3000,
+      },
+      metrics,
+      logger,
+    );
+    recordScheduleLag(
+      {
+        id: 'ordinary',
+        repeatJobKey: undefined,
+        attemptsMade: 0,
+        processedOn: 3000,
+      },
+      metrics,
+      logger,
+    );
+    const output = await registry.metrics();
+    expect(output).toContain('veylance_check_schedule_lag_seconds_count 1');
+    expect(output).toContain('veylance_check_schedule_lag_seconds_sum 0.5');
+  });
+
+  it('logs an unrecognized scheduler job ID without recording a bogus delay', async () => {
+    const registry = createMetrics();
+    const logs: string[] = [];
+    recordScheduleLag(
+      {
+        id: 'unexpected',
+        repeatJobKey: 'scheduler',
+        attemptsMade: 0,
+        processedOn: 3000,
+      },
+      createCheckMetrics(registry),
+      createLogger('warn', { write: (line) => logs.push(line) }),
+    );
+    expect(logs.join('')).toContain('Cannot determine scheduled check time');
+    expect(await registry.metrics()).toContain(
+      'veylance_check_schedule_lag_seconds_count 0',
+    );
   });
 });

@@ -22,7 +22,7 @@
 
 Миграция `20261223121500_telegram_link_tokens` создаёт `telegram_link_tokens`: хэш одноразового токена, время истечения и использования, идентификаторы владельца, проекта, чата и созданного канала. Составной внешний ключ ссылается на локальную проекцию владения; удаление проекта удаляет и ссылки. Уникальный индекс хэша и индекс `(owner_id, project_id, created_at)` поддерживают поиск. Записи автоматически не очищаются.
 
-`deliveries` сохраняет историю независимо от удаления канала: UUID, `channel_id`, `incident_id`, `event_type`, `status` (`sending`, `sent`, `failed`), `attempts`, `last_error`, `sent_at`. Уникальный индекс `(incident_id, channel_id, event_type)` защищает от повторов. Для теста `incident_id` равен `NULL`, ключ повтора — UUID теста в `id`. См. [гарантии доставки](EVENTS.md#очередь-notifications).
+`deliveries` сохраняет историю независимо от удаления канала: UUID, `channel_id`, `incident_id`, `monitor_id`, `fingerprint`, `threshold`, `event_type`, `status` (`sending`, `sent`, `failed`), `attempts`, `last_error`, `sent_at`. Уникальный индекс `(incident_id, channel_id, event_type)` защищает от повторов инцидентов, а `(monitor_id, fingerprint, threshold, channel_id)` — SSL-уведомлений. Для теста идентификаторы события равны `NULL`, ключ повтора — UUID теста в `id`. См. [гарантии доставки](EVENTS.md#очередь-notifications).
 
 ## Auth
 

@@ -1,5 +1,12 @@
-import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
+import { randomUUID, X509Certificate } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer as createHttpServer } from 'node:http';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
@@ -9,11 +16,17 @@ import {
 import {
   QUEUE_NAMES,
   SSL_CHECK_JOB_NAME,
+  type DeliveryJob,
   type SslCheckJob,
   type SslExpiring,
 } from '@veylance/contracts';
 import { createPrismaClient, type PrismaClient } from '@veylance/db';
-import { createQueueConnection, QUEUE_PREFIX } from '@veylance/observability';
+import {
+  createEmailCounter,
+  createMetrics,
+  createQueueConnection,
+  QUEUE_PREFIX,
+} from '@veylance/observability';
 import { Queue, QueueEvents, Worker } from 'bullmq';
 import { GenericContainer, type StartedTestContainer } from 'testcontainers';
 import {
@@ -23,11 +36,15 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
 } from 'vitest';
 import { parseEnv } from '../src/config/env.js';
 import { processSsl } from '../src/modules/ssl/process-ssl.js';
 import { readCertificate } from '../src/modules/ssl/read-certificate.js';
+import { processNotification } from '../src/modules/notifications/process-notification.js';
+import { createEmailSender } from '../src/modules/notifications/email.js';
+import { createTelegramSender } from '../src/modules/notifications/telegram.js';
 
 vi.mock('../src/modules/ssl/read-certificate.js', () => ({
   readCertificate: vi.fn(),
@@ -170,6 +187,203 @@ describe('SSL expiry persistence', () => {
       lastError: null,
     });
   });
+
+  it('delivers each threshold once per channel after duplicate publications', async () => {
+    const { data, env, record } = await setup();
+    const directory = await mkdtemp(join(tmpdir(), 'veylance-ssl-delivery-'));
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    const gitOpenSsl = 'C:\\Program Files\\Git\\usr\\bin\\openssl.exe';
+    const openssl =
+      spawnSync('openssl', ['version']).status === 0
+        ? 'openssl'
+        : process.platform === 'win32' && existsSync(gitOpenSsl)
+          ? gitOpenSsl
+          : 'openssl';
+    execFileSync(
+      openssl,
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'rsa:2048',
+        '-nodes',
+        '-keyout',
+        join(directory, 'key.pem'),
+        '-out',
+        join(directory, 'cert.pem'),
+        '-days',
+        '2',
+        '-subj',
+        '/CN=localhost',
+        '-addext',
+        'subjectAltName=IP:127.0.0.1',
+      ],
+      { stdio: 'ignore' },
+    );
+    const key = await readFile(join(directory, 'key.pem'));
+    const cert = await readFile(join(directory, 'cert.pem'));
+    const x509 = new X509Certificate(cert);
+    const server = createServer({ key, cert });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    onTestFinished(
+      () =>
+        new Promise<void>((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve())),
+        ),
+    );
+    const address = server.address();
+    if (!address || typeof address === 'string')
+      throw new Error('Missing TLS server port');
+    data.monitor.url = `https://127.0.0.1:${address.port}/`;
+    const actual = await vi.importActual<
+      typeof import('../src/modules/ssl/read-certificate.js')
+    >('../src/modules/ssl/read-certificate.js');
+    vi.mocked(readCertificate).mockImplementation(actual.readCertificate);
+    await db.project.create({
+      data: { id: data.projectId, ownerId: data.ownerId, name: 'SSL' },
+    });
+    const channels = await Promise.all([
+      db.notificationChannel.create({
+        data: {
+          projectId: data.projectId,
+          ownerId: data.ownerId,
+          type: 'email',
+          settings: { email: 'ssl@example.com' },
+        },
+      }),
+      db.notificationChannel.create({
+        data: {
+          projectId: data.projectId,
+          ownerId: data.ownerId,
+          type: 'telegram',
+          settings: { chatId: '123' },
+        },
+      }),
+    ]);
+    const connection = createQueueConnection(
+      `redis://${redis.getHost()}:${redis.getMappedPort(6379)}`,
+      false,
+    );
+    const queue = new Queue<DeliveryJob>(QUEUE_NAMES.NOTIFICATIONS, {
+      connection,
+      prefix: QUEUE_PREFIX,
+    });
+    onTestFinished(async () => {
+      await queue.close();
+      connection.disconnect();
+    });
+    const mailpit = await new GenericContainer('axllent/mailpit:v1.27.4')
+      .withExposedPorts(1025, 8025)
+      .start();
+    onTestFinished(async () => {
+      await mailpit.stop();
+    });
+    let telegramMessages = 0;
+    const botApi = createHttpServer((request, response) => {
+      request.resume();
+      request.on('end', () => {
+        telegramMessages++;
+        response.setHeader('content-type', 'application/json');
+        response.end(JSON.stringify({ ok: true, result: {} }));
+      });
+    });
+    botApi.listen(0, '127.0.0.1');
+    await once(botApi, 'listening');
+    onTestFinished(
+      () =>
+        new Promise<void>((resolve, reject) =>
+          botApi.close((error) => (error ? reject(error) : resolve())),
+        ),
+    );
+    const botAddress = botApi.address();
+    if (!botAddress || typeof botAddress === 'string')
+      throw new Error('Missing Bot API port');
+    const senderEnv = {
+      ...env,
+      SMTP_HOST: mailpit.getHost(),
+      SMTP_PORT: mailpit.getMappedPort(1025),
+      TELEGRAM_BOT_TOKEN: 'test-token',
+      TELEGRAM_API_BASE_URL: `http://127.0.0.1:${botAddress.port}`,
+    };
+    const sendEmail = vi.fn(
+      createEmailSender(senderEnv, createEmailCounter(createMetrics())),
+    );
+    const sendTelegram = vi.fn(createTelegramSender(senderEnv));
+    const expires = new Date(x509.validTo);
+    const fingerprint = x509.fingerprint256.replaceAll(':', '');
+    const allowedEnv = { ...env, SSRF_ALLOWED_HOSTS: ['127.0.0.1'] };
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const events = {
+      add: async (name: string, event: SslExpiring) => {
+        await processNotification(
+          { name, data: event },
+          db,
+          queue,
+          sendEmail,
+          sendTelegram,
+        );
+        for (const channel of channels) {
+          const id = `${event.monitorId}-${fingerprint}-${event.threshold}-${channel.id}-${event.type}`;
+          const delivery = await queue.getJob(id);
+          if (!delivery) throw new Error('Missing SSL delivery');
+          await processNotification(
+            delivery,
+            db,
+            queue,
+            sendEmail,
+            sendTelegram,
+          );
+          await delivery.remove();
+        }
+        await processNotification(
+          { name, data: event },
+          db,
+          queue,
+          sendEmail,
+          sendTelegram,
+        );
+        for (const channel of channels) {
+          const id = `${event.monitorId}-${fingerprint}-${event.threshold}-${channel.id}-${event.type}`;
+          const duplicate = await queue.getJob(id);
+          if (!duplicate) throw new Error('Missing duplicate SSL delivery');
+          await processNotification(
+            duplicate,
+            db,
+            queue,
+            sendEmail,
+            sendTelegram,
+          );
+          await duplicate.remove();
+        }
+      },
+    };
+    for (const days of [30, 30, 14, 14, 7, 7, 1, 1]) {
+      vi.setSystemTime(expires.getTime() - days * day);
+      await processSsl({ data }, db, events, allowedEnv, record);
+    }
+    expect(sendEmail).toHaveBeenCalledTimes(4);
+    expect(sendTelegram).toHaveBeenCalledTimes(4);
+    for (const sender of [sendEmail, sendTelegram]) {
+      expect(
+        sender.mock.calls.map(([, event]) =>
+          event?.type === 'ssl.expiring' ? event.threshold : null,
+        ),
+      ).toEqual([30, 14, 7, 1]);
+    }
+    expect(telegramMessages).toBe(4);
+    const inbox: unknown = await (
+      await fetch(
+        `http://${mailpit.getHost()}:${mailpit.getMappedPort(8025)}/api/v1/messages`,
+      )
+    ).json();
+    expect(inbox).toMatchObject({ total: 4 });
+    expect(
+      await db.notificationDelivery.count({
+        where: { monitorId: data.monitor.id, status: 'sent' },
+      }),
+    ).toBe(8);
+  }, 120_000);
 
   it('does not retain an old host certificate if the new host is unreachable', async () => {
     const { data, events, env, record } = await setup();

@@ -3,6 +3,7 @@ import {
   CurrentMonitorStatusSchema,
   MonitorSchema,
   MonitorStatsSchema,
+  SslCertificateSummarySchema,
   type MonitorStatsQuery,
   createCursorPageSchema,
 } from '@veylance/contracts';
@@ -52,4 +53,11 @@ export async function fetchStatuses(projectId: string) {
     `/api/projects/${encodeURIComponent(projectId)}/monitor-statuses`,
   );
   return z.array(CurrentMonitorStatusSchema).parse(await response.json());
+}
+
+export async function fetchCertificates(projectId: string) {
+  const response = await apiClient.request(
+    `/api/projects/${encodeURIComponent(projectId)}/ssl-certificates`,
+  );
+  return z.array(SslCertificateSummarySchema).parse(await response.json());
 }

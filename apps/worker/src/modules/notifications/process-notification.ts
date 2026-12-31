@@ -2,12 +2,13 @@ import {
   DELIVERY_JOB,
   DeliveryJobSchema,
   EmailSettingsSchema,
-  IncidentEventSchema,
+  NotificationEventSchema,
+  EVENT_NAMES,
   TEST_JOB,
   TelegramSettingsSchema,
   TestJobSchema,
   type DeliveryJob,
-  type IncidentEvent,
+  type NotificationEvent,
   type TestJob,
 } from '@veylance/contracts';
 import type { PrismaClient } from '@veylance/db';
@@ -19,8 +20,8 @@ export async function processNotification(
   job: { name: string; data: unknown; attemptsStarted?: number },
   db: PrismaClient,
   queue: Pick<Queue<DeliveryJob>, 'add'>,
-  sendEmail: (to: string, event?: IncidentEvent) => Promise<void>,
-  sendTelegram?: (chatId: string, event?: IncidentEvent) => Promise<void>,
+  sendEmail: (to: string, event?: NotificationEvent) => Promise<void>,
+  sendTelegram?: (chatId: string, event?: NotificationEvent) => Promise<void>,
 ) {
   if (job.name === DELIVERY_JOB || job.name === TEST_JOB) {
     const parsed = (
@@ -35,9 +36,9 @@ export async function processNotification(
       job.attemptsStarted === 1,
     );
   }
-  const parsed = IncidentEventSchema.safeParse(job.data);
+  const parsed = NotificationEventSchema.safeParse(job.data);
   if (!parsed.success || parsed.data.type !== job.name)
-    throw new UnrecoverableError('Invalid incident event');
+    throw new UnrecoverableError('Invalid notification event');
   const event = parsed.data;
   const channels = await db.notificationChannel.findMany({
     where: {
@@ -52,7 +53,10 @@ export async function processNotification(
       DELIVERY_JOB,
       { channelId: id, event, correlationId: event.correlationId },
       {
-        jobId: `${event.incidentId}-${id}-${event.type}`,
+        jobId:
+          event.type === EVENT_NAMES.SSL_EXPIRING
+            ? `${event.monitorId}-${event.fingerprint.replaceAll(':', '')}-${event.threshold}-${id}-${event.type}`
+            : `${event.incidentId}-${id}-${event.type}`,
       },
     );
   }
@@ -61,8 +65,8 @@ export async function processNotification(
 async function deliver(
   job: DeliveryJob | TestJob,
   db: PrismaClient,
-  sendEmail: (to: string, event?: IncidentEvent) => Promise<void>,
-  sendTelegram?: (chatId: string, event?: IncidentEvent) => Promise<void>,
+  sendEmail: (to: string, event?: NotificationEvent) => Promise<void>,
+  sendTelegram?: (chatId: string, event?: NotificationEvent) => Promise<void>,
   isNewJob = false,
 ) {
   const event = 'event' in job ? job.event : undefined;
@@ -94,16 +98,32 @@ async function deliver(
   const key =
     'testId' in job
       ? { id: job.testId }
-      : {
-          incidentId: job.event.incidentId,
-          channelId: job.channelId,
-          eventType: job.event.type,
-        };
+      : job.event.type === EVENT_NAMES.SSL_EXPIRING
+        ? {
+            monitorId: job.event.monitorId,
+            fingerprint: job.event.fingerprint,
+            threshold: job.event.threshold,
+            channelId: job.channelId,
+          }
+        : {
+            incidentId: job.event.incidentId,
+            channelId: job.channelId,
+            eventType: job.event.type,
+          };
   const [created] = await db.notificationDelivery.createManyAndReturn({
     data: {
       id: 'testId' in job ? job.testId : randomUUID(),
       channelId: job.channelId,
-      incidentId: event?.incidentId ?? null,
+      incidentId:
+        event && event.type !== EVENT_NAMES.SSL_EXPIRING
+          ? event.incidentId
+          : null,
+      monitorId:
+        event?.type === EVENT_NAMES.SSL_EXPIRING ? event.monitorId : null,
+      fingerprint:
+        event?.type === EVENT_NAMES.SSL_EXPIRING ? event.fingerprint : null,
+      threshold:
+        event?.type === EVENT_NAMES.SSL_EXPIRING ? event.threshold : null,
       eventType: event?.type ?? TEST_JOB,
       status: 'sending',
     },

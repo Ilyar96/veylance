@@ -1,5 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { IncidentEvent } from '@veylance/contracts';
+import {
+  EVENT_NAMES,
+  type IncidentEvent,
+  type SslExpiring,
+} from '@veylance/contracts';
 import type { PrismaClient } from '@veylance/db';
 import type {
   createLogger,
@@ -123,8 +127,17 @@ function escapeHtml(value: string) {
     .replaceAll("'", '&#39;');
 }
 
-export function renderTelegramMessage(event?: IncidentEvent) {
+export function renderTelegramMessage(event?: IncidentEvent | SslExpiring) {
   if (!event) return '<b>Veylance: тестовое уведомление</b>';
+  if (event.type === EVENT_NAMES.SSL_EXPIRING) {
+    return [
+      '<b>Истекает SSL-сертификат</b>',
+      escapeHtml(event.monitorName),
+      `Хост: ${escapeHtml(event.host)}`,
+      `Срок действия: ${escapeHtml(event.expiresAt)}`,
+      `Осталось дней: ${event.daysRemaining}`,
+    ].join('\n');
+  }
   const opened = event.type === 'incident.opened';
   const lines = [
     `<b>${opened ? 'Инцидент открыт' : 'Инцидент закрыт'}</b>`,
@@ -139,7 +152,7 @@ export function renderTelegramMessage(event?: IncidentEvent) {
 }
 
 export function createTelegramSender(env: Env) {
-  return async (chatId: string, event?: IncidentEvent) => {
+  return async (chatId: string, event?: IncidentEvent | SslExpiring) => {
     await telegramRequest(env, 'sendMessage', {
       chat_id: chatId,
       text: renderTelegramMessage(event),

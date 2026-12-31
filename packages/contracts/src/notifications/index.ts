@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { IdSchema, IsoDateTimeSchema } from '../common/index.js';
 import { IncidentEventSchema } from '../registry/incident-event.js';
+import { SslExpiringSchema } from '../registry/ssl.js';
 
 export const EmailSettingsSchema = z.strictObject({
   email: z.email().max(254),
@@ -48,9 +49,13 @@ export const TelegramLinkStatusSchema = z.strictObject({
 
 export const DELIVERY_JOB = 'notification.deliver';
 export const TEST_JOB = 'notification.test';
+export const NotificationEventSchema = z.union([
+  IncidentEventSchema,
+  SslExpiringSchema,
+]);
 export const DeliveryJobSchema = z.strictObject({
   channelId: IdSchema,
-  event: IncidentEventSchema,
+  event: NotificationEventSchema,
   correlationId: z.string().min(1),
 });
 export const TestJobSchema = z.strictObject({
@@ -61,3 +66,4 @@ export const TestJobSchema = z.strictObject({
 });
 export type TestJob = z.infer<typeof TestJobSchema>;
 export type DeliveryJob = z.infer<typeof DeliveryJobSchema>;
+export type NotificationEvent = z.infer<typeof NotificationEventSchema>;

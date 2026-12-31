@@ -91,6 +91,8 @@ describe('monitor pages', () => {
     const request = vi
       .spyOn(apiClient, 'request')
       .mockImplementation((path) => {
+        if (path.includes('ssl-certificates'))
+          return Promise.resolve(response([]));
         if (path === `/api/monitors/${monitorId}`)
           return Promise.resolve(response(monitor));
         if (path.includes('monitor-statuses'))
@@ -154,6 +156,8 @@ describe('monitor pages', () => {
     it('shows an incident loading error and retries instead of hiding it', async () => {
       let failed = true;
       vi.spyOn(apiClient, 'request').mockImplementation((path) => {
+        if (path.includes('ssl-certificates'))
+          return Promise.resolve(response([]));
         if (path.startsWith('/api/projects?'))
           return Promise.resolve(
             response({
@@ -196,6 +200,8 @@ describe('monitor pages', () => {
     });
     it('rounds the duration in both the card and the table', async () => {
       vi.spyOn(apiClient, 'request').mockImplementation((path) => {
+        if (path.includes('ssl-certificates'))
+          return Promise.resolve(response([]));
         if (path.startsWith('/api/projects?'))
           return Promise.resolve(
             response({
@@ -244,6 +250,7 @@ describe('monitor pages', () => {
   it('optimistically pauses and rolls back when the request fails', async () => {
     let rejectPause: (reason: Error) => void = () => {};
     vi.spyOn(apiClient, 'request').mockImplementation(async (path) => {
+      if (path.includes('ssl-certificates')) return response([]);
       if (path.endsWith('/pause'))
         return new Promise((_resolve, reject) => {
           rejectPause = reject;

@@ -1,4 +1,8 @@
-import { EVENT_NAMES, type IncidentEvent } from '@veylance/contracts';
+import {
+  EVENT_NAMES,
+  type IncidentEvent,
+  type SslExpiring,
+} from '@veylance/contracts';
 import nodemailer from 'nodemailer';
 import type { createEmailCounter } from '@veylance/observability';
 import type { Env } from '../../config/env.js';
@@ -12,10 +16,24 @@ function escapeHtml(value: string) {
     .replaceAll("'", '&#39;');
 }
 
-export function renderEmail(event?: IncidentEvent) {
+export function renderEmail(event?: IncidentEvent | SslExpiring) {
   if (!event) {
     const subject = 'Veylance: тестовое уведомление';
     return { subject, text: subject, html: `<p>${subject}</p>` };
+  }
+  if (event.type === EVENT_NAMES.SSL_EXPIRING) {
+    const subject = 'Veylance: истекает SSL-сертификат';
+    const lines = [
+      event.monitorName,
+      `Хост: ${event.host}`,
+      `Срок действия: ${event.expiresAt}`,
+      `Осталось дней: ${event.daysRemaining}`,
+    ];
+    return {
+      subject,
+      text: [subject, ...lines].join('\n'),
+      html: `<h1>${subject}</h1>${lines.map((line) => `<p>${escapeHtml(line)}</p>`).join('')}`,
+    };
   }
   const opened = event.type === EVENT_NAMES.INCIDENT_OPENED;
   const subject = opened
@@ -51,7 +69,7 @@ export function createEmailSender(
         }
       : {}),
   });
-  return async (to: string, event?: IncidentEvent) => {
+  return async (to: string, event?: IncidentEvent | SslExpiring) => {
     try {
       await transport.sendMail({
         from: env.SMTP_FROM,

@@ -81,16 +81,20 @@ enum DeliveryStatus {
 }
 
 model NotificationDelivery {
-  id         String         @id @default(uuid()) @db.Uuid
-  channelId  String         @map("channel_id") @db.Uuid
-  incidentId String?        @map("incident_id") @db.Uuid
-  eventType  String         @map("event_type")
-  status     DeliveryStatus
-  attempts   Int            @default(1)
-  lastError  String?        @map("last_error")
-  sentAt     DateTime?      @map("sent_at") @db.Timestamptz(3)
+  id          String         @id @default(uuid()) @db.Uuid
+  channelId   String         @map("channel_id") @db.Uuid
+  incidentId  String?        @map("incident_id") @db.Uuid
+  monitorId   String?        @map("monitor_id") @db.Uuid
+  fingerprint String?
+  threshold   Int?
+  eventType   String         @map("event_type")
+  status      DeliveryStatus
+  attempts    Int            @default(1)
+  lastError   String?        @map("last_error")
+  sentAt      DateTime?      @map("sent_at") @db.Timestamptz(3)
 
   @@unique([incidentId, channelId, eventType])
+  @@unique([monitorId, fingerprint, threshold, channelId])
   @@map("deliveries")
   @@schema("notifications")
 }

@@ -22,6 +22,7 @@ import {
   CurrentMonitorStatusSchema,
   MonitorStatsQuerySchema,
   MonitorStatsSchema,
+  SslCertificateSummarySchema,
   createCursorPageSchema,
   type CursorPaginationQuery,
   type MonitorStatsQuery,
@@ -83,6 +84,20 @@ export class MonitoringReadController {
     @Param('projectId', ParseUUIDPipe) projectId: string,
   ) {
     return this.monitoring.statuses(userId, projectId);
+  }
+
+  @Get('projects/:projectId/ssl-certificates')
+  @ApiParam({ name: 'projectId', format: 'uuid' })
+  @ApiResponse({
+    status: 200,
+    description: 'Latest SSL certificate checks for the project',
+    schema: openApiObject(z.array(SslCertificateSummarySchema)),
+  })
+  certificates(
+    @CurrentUser() userId: string,
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+  ) {
+    return this.monitoring.certificates(userId, projectId);
   }
 
   @Get('monitors/:id/checks')

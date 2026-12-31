@@ -38,6 +38,9 @@ import {
 } from '@veylance/contracts';
 import {
   createLogger,
+  createMetrics,
+  createCheckMetrics,
+  createJobFailureCounter,
   createQueueConnection,
   QUEUE_PREFIX,
 } from '@veylance/observability';
@@ -193,6 +196,45 @@ describe('Auth with PostgreSQL and Redis', () => {
       .expect(201);
     return UserSchema.parse(response.body).id;
   }
+
+  it('exports bounded HTTP route labels and the local socket count', async () => {
+    await register();
+    const token = tokenSchema.parse((await login()).body).accessToken;
+    const socket = io(url, {
+      transports: ['websocket'],
+      auth: { token },
+      reconnection: false,
+    });
+    try {
+      await onceSocket(socket, 'connect');
+      const ids = [randomUUID(), randomUUID()];
+      for (const id of ids) {
+        await request(url).get(`/api/monitors/${id}`).expect(401);
+      }
+      const response = await request(url).get('/metrics').expect(200);
+      const body = response.text;
+      const lines = body
+        .split('\n')
+        .filter((line) =>
+          line.startsWith('veylance_http_request_duration_seconds_count{'),
+        );
+      const monitorLines = lines.filter((line) =>
+        line.includes('route="/api/monitors/:id"'),
+      );
+      expect(monitorLines).toHaveLength(1);
+      expect(monitorLines[0]).toMatch(/status_code="401".*\} 2$/);
+      for (const id of ids) expect(body).not.toContain(id);
+      expect(body).toMatch(/veylance_active_sockets\{application="api"\} 1/);
+    } finally {
+      socket.disconnect();
+    }
+    await vi.waitFor(async () => {
+      const response = await request(url).get('/metrics').expect(200);
+      expect(response.text).toMatch(
+        /veylance_active_sockets\{application="api"\} 0/,
+      );
+    });
+  });
 
   it('authenticates sockets and delivers Redis events once to authorized rooms across APIs', async () => {
     if (!app || !db || !redis)
@@ -368,6 +410,8 @@ describe('Auth with PostgreSQL and Redis', () => {
         configure: (
           env: object,
           logger: ReturnType<typeof createLogger>,
+          metrics: ReturnType<typeof createCheckMetrics>,
+          failures: ReturnType<typeof createJobFailureCounter>,
         ) => DynamicModule;
       };
     };
@@ -376,6 +420,7 @@ describe('Auth with PostgreSQL and Redis', () => {
         configure: (
           env: object,
           logger: ReturnType<typeof createLogger>,
+          failures: ReturnType<typeof createJobFailureCounter>,
         ) => DynamicModule;
       };
     };
@@ -400,10 +445,17 @@ describe('Auth with PostgreSQL and Redis', () => {
       CHECK_DEGRADED_THRESHOLD_MS: '10000',
     });
     const logger = createLogger('silent');
+    const metrics = createMetrics('worker');
+    const failures = createJobFailureCounter(metrics);
     @Module({
       imports: [
-        ChecksModule.configure(workerEnv, logger),
-        IncidentsModule.configure(workerEnv, logger),
+        ChecksModule.configure(
+          workerEnv,
+          logger,
+          createCheckMetrics(metrics),
+          failures,
+        ),
+        IncidentsModule.configure(workerEnv, logger, failures),
       ],
     })
     class TestWorkerModule {}
@@ -1346,6 +1398,39 @@ describe('Auth with PostgreSQL and Redis', () => {
       },
     });
     const history = `/api/monitors/${monitor.id}/checks`;
+    const certificates = `/api/projects/${project.id}/ssl-certificates`;
+    await db.sslCertificate.create({
+      data: {
+        monitorId: monitor.id,
+        origin: 'https://example.com',
+        checkedAt: new Date(),
+        validTo: new Date(Date.now() + 14 * 86_400_000),
+        altNames: [],
+        issuer: { CN: 'Test issuer' },
+        trustError: 'SELF_SIGNED_CERT',
+      },
+    });
+    await request(url).get(certificates).expect(401);
+    await request(url)
+      .get(certificates)
+      .auth(otherToken, { type: 'bearer' })
+      .expect(404);
+    expect(
+      (
+        await request(url)
+          .get(certificates)
+          .auth(token, { type: 'bearer' })
+          .expect(200)
+      ).body,
+    ).toMatchObject([
+      {
+        monitorId: monitor.id,
+        issuer: { CN: 'Test issuer' },
+        daysRemaining: 14,
+        expired: false,
+        trustError: 'SELF_SIGNED_CERT',
+      },
+    ]);
     await request(url).get(statuses).expect(401);
     await request(url)
       .get(statuses)

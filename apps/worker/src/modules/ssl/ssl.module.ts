@@ -12,6 +12,7 @@ import { createPrismaClient } from '@veylance/db';
 import {
   createLogger,
   type createSslCounter,
+  type createJobFailureCounter,
   createQueueConnection,
   QUEUE_PREFIX,
 } from '@veylance/observability';
@@ -29,7 +30,12 @@ class SslProcessor implements OnModuleDestroy {
   private readonly events;
   private readonly worker;
 
-  constructor(env: Env, logger: Logger, counter: SslCounter) {
+  constructor(
+    env: Env,
+    logger: Logger,
+    counter: SslCounter,
+    failures: ReturnType<typeof createJobFailureCounter>,
+  ) {
     this.connection = createQueueConnection(env.REDIS_URL, true);
     this.producerConnection = createQueueConnection(env.REDIS_URL, false);
     this.connection.on('error', () =>
@@ -72,7 +78,8 @@ class SslProcessor implements OnModuleDestroy {
     this.worker.on('error', (error) =>
       logger.error({ error: error.message }, 'SSL worker error'),
     );
-    this.worker.on('failed', (job, error) =>
+    this.worker.on('failed', (job, error) => {
+      failures.inc({ queue: QUEUE_NAMES.SSL_CHECKS });
       logger.error(
         {
           jobId: job?.id,
@@ -80,8 +87,8 @@ class SslProcessor implements OnModuleDestroy {
           error: error.message,
         },
         'SSL job failed',
-      ),
-    );
+      );
+    });
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -99,13 +106,14 @@ export class SslModule {
     env: Env,
     logger: Logger,
     counter: SslCounter,
+    failures: ReturnType<typeof createJobFailureCounter>,
   ): DynamicModule {
     return {
       module: SslModule,
       providers: [
         {
           provide: SslProcessor,
-          useValue: new SslProcessor(env, logger, counter),
+          useValue: new SslProcessor(env, logger, counter, failures),
         },
       ],
     };

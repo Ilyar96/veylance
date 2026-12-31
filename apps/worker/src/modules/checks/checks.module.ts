@@ -12,14 +12,43 @@ import {
 import { createPrismaClient } from '@veylance/db';
 import {
   createLogger,
+  type createCheckMetrics,
+  type createJobFailureCounter,
   createQueueConnection,
   QUEUE_PREFIX,
 } from '@veylance/observability';
-import { Queue, Worker } from 'bullmq';
+import { Queue, Worker, type Job } from 'bullmq';
 import type { Env } from '../../config/env.js';
 import { processCheck } from './process-check.js';
 
 type Logger = ReturnType<typeof createLogger>;
+
+export function recordScheduleLag(
+  job: Pick<
+    Job<CheckJob>,
+    'id' | 'repeatJobKey' | 'attemptsMade' | 'processedOn'
+  >,
+  metrics: ReturnType<typeof createCheckMetrics>,
+  logger: Logger,
+): void {
+  if (
+    job.attemptsMade !== 0 ||
+    !job.repeatJobKey ||
+    job.processedOn === undefined
+  )
+    return;
+  // BullMQ 6 stores the scheduled timestamp in the scheduler job ID.
+  const prefix = `repeat:${job.repeatJobKey}:`;
+  const suffix = job.id?.startsWith(prefix) ? job.id.slice(prefix.length) : '';
+  const scheduledAt = /^\d+$/.test(suffix) ? Number(suffix) : NaN;
+  if (!Number.isSafeInteger(scheduledAt) || scheduledAt <= 0) {
+    logger.warn('Cannot determine scheduled check time');
+    return;
+  }
+  metrics.scheduleLag.observe(
+    Math.max(0, job.processedOn - scheduledAt) / 1000,
+  );
+}
 
 class ChecksProcessor implements OnModuleDestroy {
   private readonly connection;
@@ -29,7 +58,12 @@ class ChecksProcessor implements OnModuleDestroy {
   private readonly events;
   private readonly worker;
 
-  constructor(env: Env, logger: Logger) {
+  constructor(
+    env: Env,
+    logger: Logger,
+    metrics: ReturnType<typeof createCheckMetrics>,
+    failures: ReturnType<typeof createJobFailureCounter>,
+  ) {
     this.connection = createQueueConnection(env.REDIS_URL, true);
     this.producerConnection = createQueueConnection(env.REDIS_URL, false);
     this.connection.on('error', () =>
@@ -59,8 +93,9 @@ class ChecksProcessor implements OnModuleDestroy {
     this.events.on('error', () => logger.error('Events queue error'));
     this.worker = new Worker<CheckJob>(
       QUEUE_NAMES.CHECKS,
-      (job) =>
-        processCheck(
+      (job) => {
+        recordScheduleLag(job, metrics, logger);
+        return processCheck(
           job,
           this.db,
           {
@@ -75,7 +110,9 @@ class ChecksProcessor implements OnModuleDestroy {
           },
           env,
           this.checks,
-        ),
+          metrics,
+        );
+      },
       {
         connection: this.connection,
         prefix: QUEUE_PREFIX,
@@ -91,7 +128,8 @@ class ChecksProcessor implements OnModuleDestroy {
     this.worker.on('error', (error) =>
       logger.error({ error: error.message }, 'Checks worker error'),
     );
-    this.worker.on('failed', (job, error) =>
+    this.worker.on('failed', (job, error) => {
+      failures.inc({ queue: QUEUE_NAMES.CHECKS });
       logger.error(
         {
           jobId: job?.id,
@@ -99,8 +137,8 @@ class ChecksProcessor implements OnModuleDestroy {
           error: error.message,
         },
         'Check job failed',
-      ),
-    );
+      );
+    });
     this.worker.on('stalled', (jobId) => {
       logger.warn({ jobId }, 'Check job stalled');
       void this.checks
@@ -134,13 +172,18 @@ class ChecksProcessor implements OnModuleDestroy {
 
 @Module({})
 export class ChecksModule {
-  static configure(env: Env, logger: Logger): DynamicModule {
+  static configure(
+    env: Env,
+    logger: Logger,
+    metrics: ReturnType<typeof createCheckMetrics>,
+    failures: ReturnType<typeof createJobFailureCounter>,
+  ): DynamicModule {
     return {
       module: ChecksModule,
       providers: [
         {
           provide: ChecksProcessor,
-          useValue: new ChecksProcessor(env, logger),
+          useValue: new ChecksProcessor(env, logger, metrics, failures),
         },
       ],
     };

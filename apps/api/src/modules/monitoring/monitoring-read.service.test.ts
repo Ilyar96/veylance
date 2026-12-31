@@ -81,4 +81,37 @@ describe('MonitoringReadService', () => {
     ).rejects.toThrow(BadRequestException);
     expect(query).toHaveBeenCalledTimes(2);
   });
+
+  it('returns certificate details only for an owned project', async () => {
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        {
+          monitorId,
+          origin: 'https://example.com',
+          checkedAt,
+          validTo: new Date(Date.now() + 14 * 86_400_000),
+          issuer: { CN: 'Issuer' },
+          trustError: 'EXPIRED',
+          lastError: null,
+        },
+      ]);
+    const service = new MonitoringReadService({
+      $queryRaw: query,
+    } as unknown as PrismaClient);
+    await expect(service.certificates('other', 'project')).rejects.toThrow(
+      NotFoundException,
+    );
+    await expect(
+      service.certificates('owner', 'project'),
+    ).resolves.toMatchObject([
+      {
+        monitorId,
+        issuer: { CN: 'Issuer' },
+        daysRemaining: 14,
+        trustError: 'EXPIRED',
+      },
+    ]);
+  });
 });

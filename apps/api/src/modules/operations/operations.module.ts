@@ -52,7 +52,7 @@ class Cleanup implements OnModuleDestroy {
 
 @Module({})
 export class OperationsModule {
-  static configure(env: Env, logger: Logger): DynamicModule {
+  static configure(env: Env, logger: Logger, metrics: Metrics): DynamicModule {
     return {
       module: OperationsModule,
       controllers: [OperationsController],
@@ -61,7 +61,7 @@ export class OperationsModule {
           provide: HEALTH,
           useValue: new HealthChecks(env.DATABASE_URL, env.REDIS_URL, logger),
         },
-        { provide: METRICS, useValue: createMetrics() },
+        { provide: METRICS, useValue: metrics },
         Cleanup,
       ],
     };

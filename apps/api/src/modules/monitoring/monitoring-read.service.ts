@@ -3,12 +3,14 @@ import {
   CheckHistoryItemSchema,
   CurrentMonitorStatusSchema,
   MonitorStatsSchema,
+  SslCertificateSummarySchema,
   type CheckHistoryItem,
   type CursorPage,
   type CursorPaginationQuery,
   type CurrentMonitorStatus,
   type MonitorStats,
   type MonitorStatsQuery,
+  type SslCertificateSummary,
 } from '@veylance/contracts';
 import type { PrismaClient } from '@veylance/db';
 import { cursorPage, decodeCursor } from '../../common/cursor-pagination.js';
@@ -21,6 +23,16 @@ interface StatusRow {
   reason: string | null;
   checkedAt: Date | null;
   duration: number | null;
+}
+
+interface CertificateRow {
+  monitorId: string | null;
+  origin: string | null;
+  checkedAt: Date | null;
+  validTo: Date | null;
+  issuer: unknown;
+  trustError: string | null;
+  lastError: string | null;
 }
 
 interface HistoryRow {
@@ -62,6 +74,37 @@ function uptime(checks: number, available: number): number | null {
 
 export class MonitoringReadService {
   constructor(@Inject(MONITORING_DB) private readonly db: PrismaClient) {}
+
+  async certificates(
+    ownerId: string,
+    projectId: string,
+  ): Promise<SslCertificateSummary[]> {
+    const rows = await this.db.$queryRaw<CertificateRow[]>`
+      SELECT c.monitor_id AS "monitorId", c.origin, c.checked_at AS "checkedAt",
+             c.valid_to AS "validTo", c.issuer, c.trust_error AS "trustError",
+             c.last_error AS "lastError"
+      FROM monitoring.project_ownership p
+      LEFT JOIN monitoring.monitor_ownership m ON m.project_id = p.project_id
+      LEFT JOIN monitoring.ssl_certificates c ON c.monitor_id = m.monitor_id
+      WHERE p.project_id = ${projectId}::uuid AND p.owner_id = ${ownerId}::uuid
+      ORDER BY c.monitor_id
+    `;
+    if (!rows.length) throw new NotFoundException();
+    const now = Date.now();
+    return rows
+      .filter((row) => row.monitorId !== null)
+      .map((row) =>
+        SslCertificateSummarySchema.parse({
+          ...row,
+          checkedAt: row.checkedAt?.toISOString(),
+          validTo: row.validTo?.toISOString() ?? null,
+          expired: row.validTo ? row.validTo.getTime() <= now : null,
+          daysRemaining: row.validTo
+            ? Math.ceil((row.validTo.getTime() - now) / 86_400_000)
+            : null,
+        }),
+      );
+  }
 
   async statuses(
     ownerId: string,

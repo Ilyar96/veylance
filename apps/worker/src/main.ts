@@ -3,6 +3,9 @@ import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import {
   createEmailCounter,
+  createCheckMetrics,
+  createNotificationCounter,
+  createJobFailureCounter,
   createSslCounter,
   createMetrics,
   createLogger,
@@ -22,14 +25,26 @@ import {
 async function bootstrap(): Promise<void> {
   const env = loadEnv();
   const logger = createLogger(env.LOG_LEVEL);
-  const metrics = createMetrics();
+  const metrics = createMetrics('worker');
+  const jobFailures = createJobFailureCounter(metrics);
   @Module({
     imports: [
       OperationsModule.configure(env, logger, metrics),
-      ChecksModule.configure(env, logger),
-      SslModule.configure(env, logger, createSslCounter(metrics)),
-      IncidentsModule.configure(env, logger),
-      NotificationsModule.configure(env, logger, createEmailCounter(metrics)),
+      ChecksModule.configure(
+        env,
+        logger,
+        createCheckMetrics(metrics),
+        jobFailures,
+      ),
+      SslModule.configure(env, logger, createSslCounter(metrics), jobFailures),
+      IncidentsModule.configure(env, logger, jobFailures),
+      NotificationsModule.configure(
+        env,
+        logger,
+        createEmailCounter(metrics),
+        createNotificationCounter(metrics),
+        jobFailures,
+      ),
     ],
   })
   class AppModule {}

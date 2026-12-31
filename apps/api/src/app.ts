@@ -8,6 +8,8 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import {
   correlationMiddleware,
   createLogger,
+  createMetrics,
+  createHttpDurationHistogram,
   createNestLogger,
 } from '@veylance/observability';
 import type { Env } from './config/env.js';
@@ -26,19 +28,22 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { CHECKS_QUEUE } from './modules/monitoring/scheduler.service.js';
 import { configureBullBoard } from './modules/monitoring/bull-board.js';
 import { SocketAdapter } from './common/socket-adapter.js';
+import { httpMetricsMiddleware } from './common/http-metrics.js';
 
 export async function createApp(
   env: Env,
   logger: ReturnType<typeof createLogger>,
 ): Promise<NestExpressApplication> {
+  const metrics = createMetrics('api');
+  const httpDuration = createHttpDurationHistogram(metrics);
   @Module({
     imports: [
       EventBusModule,
       AccessTokenModule.configure(env),
-      OperationsModule.configure(env, logger),
+      OperationsModule.configure(env, logger, metrics),
       AuthModule.configure(env, logger),
       ProjectsModule.configure(env),
-      MonitoringModule.configure(env, logger),
+      MonitoringModule.configure(env, logger, metrics),
       IncidentsModule.configure(env),
       NotificationsModule.configure(env, logger),
       ThrottlerModule.forRoot({
@@ -58,6 +63,7 @@ export async function createApp(
     bodyParser: false,
   });
   app.useWebSocketAdapter(new SocketAdapter(app, env));
+  app.use(httpMetricsMiddleware(httpDuration));
   app.use(correlationMiddleware(logger));
   configureHttpSecurity(app, env);
   configureBullBoard(app, env, app.get(CHECKS_QUEUE));

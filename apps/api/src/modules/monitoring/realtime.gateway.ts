@@ -13,7 +13,12 @@ import {
   type ProjectAccess,
 } from '@veylance/contracts';
 import type { PrismaClient } from '@veylance/db';
-import { createLogger, createQueueConnection } from '@veylance/observability';
+import {
+  createActiveSocketsGauge,
+  createLogger,
+  createQueueConnection,
+  type createMetrics,
+} from '@veylance/observability';
 import type { Redis } from 'ioredis';
 import type { DefaultEventsMap, Server, Socket } from 'socket.io';
 import { AccessTokens } from '../../common/access-token.js';
@@ -22,6 +27,7 @@ import { MONITORING_DB } from './scheduler.service.js';
 
 export const REALTIME_ENV = Symbol('REALTIME_ENV');
 export const REALTIME_LOGGER = Symbol('REALTIME_LOGGER');
+export const REALTIME_METRICS = Symbol('REALTIME_METRICS');
 export const REALTIME_PROJECT_ACCESS = Symbol('REALTIME_PROJECT_ACCESS');
 type SocketData = { userId: string; expiresAt: number };
 type RealtimeSocket = Socket<
@@ -62,6 +68,8 @@ export class RealtimeGateway implements OnGatewayInit, OnApplicationShutdown {
     @Inject(REALTIME_ENV) env: Env,
     @Inject(REALTIME_LOGGER)
     private readonly logger: ReturnType<typeof createLogger>,
+    @Inject(REALTIME_METRICS)
+    private readonly metrics: ReturnType<typeof createMetrics>,
   ) {
     this.subscriber = createQueueConnection(env.REDIS_URL, false);
     this.subscriber.on('error', () =>
@@ -78,6 +86,7 @@ export class RealtimeGateway implements OnGatewayInit, OnApplicationShutdown {
   }
 
   afterInit(server: RealtimeServer): void {
+    createActiveSocketsGauge(this.metrics, () => server.sockets.sockets.size);
     server.adapter(
       createAdapter(this.adapterPublisher, this.adapterSubscriber),
     );

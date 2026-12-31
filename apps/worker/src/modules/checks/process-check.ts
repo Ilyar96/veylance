@@ -7,6 +7,7 @@ import {
   type CheckJob,
 } from '@veylance/contracts';
 import type { PrismaClient } from '@veylance/db';
+import type { createCheckMetrics } from '@veylance/observability';
 import { UnrecoverableError, type Job, type JobsOptions } from 'bullmq';
 import type { Env } from '../../config/env.js';
 import { checkHttpMonitor } from './classify-check.js';
@@ -25,6 +26,7 @@ export async function processCheck(
   checks: {
     add(name: string, data: CheckJob, options: JobsOptions): Promise<unknown>;
   },
+  metrics?: ReturnType<typeof createCheckMetrics>,
 ): Promise<void> {
   const parsed = CheckJobSchema.safeParse(job.data);
   if (!parsed.success) throw new UnrecoverableError('Invalid check job data');
@@ -68,6 +70,10 @@ export async function processCheck(
       return;
   }
   const check = existing ? null : await checkHttpMonitor(data.monitor, env);
+  if (check && metrics) {
+    metrics.count.inc({ result: check.classification.status });
+    metrics.duration.observe(check.measurement.timings.total / 1000);
+  }
   const outcome = await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key.monitorId}, 1))`;
     const [deleted, config] = await Promise.all([

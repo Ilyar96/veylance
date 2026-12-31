@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CheckCompleted, CheckJob } from '@veylance/contracts';
 import type { PrismaClient } from '@veylance/db';
+import { createCheckMetrics, createMetrics } from '@veylance/observability';
 import type { JobsOptions } from 'bullmq';
 import { UnrecoverableError } from 'bullmq';
 import { checkHttpMonitor } from './classify-check.js';
@@ -190,6 +191,27 @@ describe('check processor', () => {
       test.events.add.mock.calls[0]![2],
     );
     expect(checkHttpMonitor).toHaveBeenCalledTimes(3);
+  });
+
+  it('records measured checks but not retries of a saved result', async () => {
+    const test = setup();
+    const registry = createMetrics();
+    const metrics = createCheckMetrics(registry);
+    const job = test.makeJob(data);
+    for (let i = 0; i < 2; i++) {
+      await processCheck(
+        job,
+        test.db as unknown as PrismaClient,
+        test.events,
+        env,
+        test.checks,
+        metrics,
+      );
+    }
+    const output = await registry.metrics();
+    expect(output).toContain('veylance_checks_total{result="down"} 1');
+    expect(output).toContain('veylance_check_duration_seconds_count 1');
+    expect(output).toContain('veylance_check_duration_seconds_sum 0.006');
   });
 
   it.each([1, 2])(
