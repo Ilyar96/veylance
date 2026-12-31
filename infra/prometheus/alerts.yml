@@ -1,0 +1,60 @@
+groups:
+  - name: veylance
+    rules:
+      - alert: VeylanceChecksBacklog
+        expr: redis_script_values{key="checks_backlog"} > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Очередь проверок не успевает обрабатываться
+          description: Число готовых или просроченных задач проверок не опускается до нуля 5 минут.
+          runbook_url: https://github.com/Ilyar96/veylance/blob/main/docs/RUNBOOK.md#очередь-проверок-отстаёт
+      - alert: VeylanceJobFailureRatio
+        expr: |
+          (
+            sum by (queue) (rate(veylance_job_failures_total[5m]))
+            /
+            (
+              sum by (queue) (rate(veylance_job_failures_total[5m]))
+              + (sum by (queue) (rate(veylance_job_completions_total[5m])) or 0 * sum by (queue) (rate(veylance_job_failures_total[5m])))
+            )
+          ) > 0.2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Высокая доля неудачных попыток задач
+          description: Более 20% попыток в очереди {{ $labels.queue }} завершились ошибкой.
+          runbook_url: https://github.com/Ilyar96/veylance/blob/main/docs/RUNBOOK.md#ошибки-обработки-задач
+      - alert: VeylanceWorkerDown
+        expr: up{job="worker"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Worker недоступен для Prometheus
+          description: Сбор метрик worker не работает более 2 минут.
+          runbook_url: https://github.com/Ilyar96/veylance/blob/main/docs/RUNBOOK.md#worker-недоступен
+      - alert: VeylanceScheduleLag
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(veylance_check_schedule_lag_seconds_bucket[5m]))) > 30
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Задерживаются периодические проверки
+          description: p95 задержки запуска проверок за последние 5 минут превышает 30 секунд.
+          runbook_url: https://github.com/Ilyar96/veylance/blob/main/docs/RUNBOOK.md#задержка-расписания-проверок
+      - alert: VeylanceApiServerErrors
+        expr: |
+          sum(rate(veylance_http_request_duration_seconds_count{status_code=~"5.."}[5m]))
+          /
+          sum(rate(veylance_http_request_duration_seconds_count[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: API возвращает много ошибок 5xx
+          description: Более 5% HTTP-ответов API за последние 5 минут имеют статус 5xx.
+          runbook_url: https://github.com/Ilyar96/veylance/blob/main/docs/RUNBOOK.md#ошибки-api-5xx
