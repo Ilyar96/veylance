@@ -21,6 +21,7 @@ import {
   createCheckMetrics,
   createEmailCounter,
   createJobFailureCounter,
+  createJobCompletionCounter,
   createLogger,
   createMetrics,
   createNotificationCounter,
@@ -120,6 +121,7 @@ describe('worker metrics with PostgreSQL and Redis', () => {
     for (let i = 0; i < 2; i++) {
       const registry = createMetrics('worker');
       const failures = createJobFailureCounter(registry);
+      const completions = createJobCompletionCounter(registry);
       const logger = createLogger('silent');
       @Module({
         imports: [
@@ -129,6 +131,7 @@ describe('worker metrics with PostgreSQL and Redis', () => {
             logger,
             createCheckMetrics(registry),
             failures,
+            completions,
           ),
           NotificationsModule.configure(
             env,
@@ -136,6 +139,7 @@ describe('worker metrics with PostgreSQL and Redis', () => {
             createEmailCounter(registry),
             createNotificationCounter(registry),
             failures,
+            completions,
           ),
         ],
       })
@@ -312,6 +316,12 @@ describe('worker metrics with PostgreSQL and Redis', () => {
         ).toBe(1);
         expect(
           sum('veylance_job_failures_total', ['queue="notifications"']),
+        ).toBeGreaterThan(0);
+        expect(
+          sum('veylance_job_completions_total', ['queue="notifications"']),
+        ).toBe(1);
+        expect(
+          sum('veylance_job_completions_total', ['queue="checks"']),
         ).toBeGreaterThan(0);
         for (const body of bodies) {
           for (const state of ['wait', 'active', 'delayed', 'failed']) {

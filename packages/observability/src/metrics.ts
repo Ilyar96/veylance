@@ -95,6 +95,14 @@ export function createJobFailureCounter(registry: Registry) {
   });
 }
 
+export function createJobCompletionCounter(registry: Registry) {
+  return createCounter(registry, {
+    name: 'job_completions_total',
+    help: 'Successfully completed jobs by queue',
+    labelNames: ['queue'] as const,
+  });
+}
+
 export function createQueueDepthGauge(
   registry: Registry,
   collectCounts: () => Promise<

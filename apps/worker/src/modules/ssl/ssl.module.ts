@@ -13,6 +13,7 @@ import {
   createLogger,
   type createSslCounter,
   type createJobFailureCounter,
+  type createJobCompletionCounter,
   createQueueConnection,
   QUEUE_PREFIX,
 } from '@veylance/observability';
@@ -35,6 +36,7 @@ class SslProcessor implements OnModuleDestroy {
     logger: Logger,
     counter: SslCounter,
     failures: ReturnType<typeof createJobFailureCounter>,
+    completions: ReturnType<typeof createJobCompletionCounter>,
   ) {
     this.connection = createQueueConnection(env.REDIS_URL, true);
     this.producerConnection = createQueueConnection(env.REDIS_URL, false);
@@ -78,6 +80,9 @@ class SslProcessor implements OnModuleDestroy {
     this.worker.on('error', (error) =>
       logger.error({ error: error.message }, 'SSL worker error'),
     );
+    this.worker.on('completed', () =>
+      completions.inc({ queue: QUEUE_NAMES.SSL_CHECKS }),
+    );
     this.worker.on('failed', (job, error) => {
       failures.inc({ queue: QUEUE_NAMES.SSL_CHECKS });
       logger.error(
@@ -107,13 +112,20 @@ export class SslModule {
     logger: Logger,
     counter: SslCounter,
     failures: ReturnType<typeof createJobFailureCounter>,
+    completions: ReturnType<typeof createJobCompletionCounter>,
   ): DynamicModule {
     return {
       module: SslModule,
       providers: [
         {
           provide: SslProcessor,
-          useValue: new SslProcessor(env, logger, counter, failures),
+          useValue: new SslProcessor(
+            env,
+            logger,
+            counter,
+            failures,
+            completions,
+          ),
         },
       ],
     };

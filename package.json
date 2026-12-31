@@ -23,6 +23,8 @@
     "infra:logs": "docker compose --project-directory . -f infra/compose/docker-compose.yml --profile infra logs -f",
     "stack:up": "docker compose --project-directory . -f infra/compose/docker-compose.yml --profile infra --profile apps up -d --build --wait --wait-timeout 180",
     "stack:down": "docker compose --project-directory . -f infra/compose/docker-compose.yml --profile infra --profile apps down",
+    "obs:up": "docker compose --project-directory . -f infra/compose/docker-compose.yml --profile infra --profile apps --profile obs up -d --build --wait --wait-timeout 180",
+    "obs:down": "docker compose --project-directory . -f infra/compose/docker-compose.yml --profile infra --profile obs stop prometheus grafana postgres-exporter redis-exporter",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "prepare": "husky"

@@ -12,6 +12,7 @@
 - `pnpm format` — форматирование, `pnpm format:check` — проверка форматирования.
 - `pnpm infra:up`, `pnpm infra:down`, `pnpm infra:logs` — запуск с ожиданием готовности, остановка и просмотр логов инфраструктуры.
 - `pnpm stack:up`, `pnpm stack:down` — сборка и запуск полного Compose-стека с миграциями, остановка без удаления данных.
+- `pnpm obs:up`, `pnpm obs:down` — запуск полного стека с Prometheus, Grafana и экспортерами; остановка только наблюдаемости без удаления данных.
 - `pnpm db:generate`, `pnpm db:migrate`, `pnpm db:deploy` — генерация Prisma-клиента, создание и применение миграций в разработке, применение миграций без диалогов.
 - `pnpm db:seed:demo <owner-uuid>` — добавление демонстрационной истории в локальную базу после подтверждения; не использовать в production.
 - `pnpm auth:generate-key` — генерация приватного ES256-ключа и `kid` для локальной настройки; вывод содержит секрет.
@@ -24,7 +25,7 @@
 
 - `apps/api`, `apps/worker`, `apps/web`, `apps/mock-target` — приложения и тестовая цель.
 - `packages/contracts`, `packages/db`, `packages/observability`, `packages/config` — контракты, база, наблюдаемость и общие конфигурации.
-- `infra/compose`, `infra/prometheus`, `infra/grafana` — инфраструктура.
+- `infra/compose`, `infra/prometheus`, `infra/grafana` — инфраструктура, конфигурация сбора метрик и дашборды как код.
 - `docs/`, `.github/`, `.vscode/mcp.json` — документация, инструкции и MCP-серверы.
 
 ## Формат пакетов

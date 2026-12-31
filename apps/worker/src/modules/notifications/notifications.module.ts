@@ -15,6 +15,7 @@ import {
   type createEmailCounter,
   type createNotificationCounter,
   type createJobFailureCounter,
+  type createJobCompletionCounter,
   createQueueConnection,
   QUEUE_PREFIX,
 } from '@veylance/observability';
@@ -88,6 +89,7 @@ class NotificationsProcessor implements OnModuleDestroy {
     counter: EmailCounter,
     notificationCounter: NotificationCounter,
     failures: ReturnType<typeof createJobFailureCounter>,
+    completions: ReturnType<typeof createJobCompletionCounter>,
   ) {
     this.db = createPrismaClient({ connectionString: env.DATABASE_URL });
     this.connection = createQueueConnection(env.REDIS_URL, true);
@@ -154,6 +156,9 @@ class NotificationsProcessor implements OnModuleDestroy {
       { connection: this.connection, prefix: QUEUE_PREFIX },
     );
     this.sslWorker.on('error', () => logger.error('SSL events worker error'));
+    this.sslWorker.on('completed', () =>
+      completions.inc({ queue: QUEUE_NAMES.SSL_EVENTS }),
+    );
     this.sslWorker.on('failed', (job, error) => {
       failures.inc({ queue: QUEUE_NAMES.SSL_EVENTS });
       logger.error(
@@ -173,6 +178,9 @@ class NotificationsProcessor implements OnModuleDestroy {
     );
     this.queue.on('error', () => logger.error('Delivery queue error'));
     this.worker.on('error', () => logger.error('Notifications worker error'));
+    this.worker.on('completed', () =>
+      completions.inc({ queue: QUEUE_NAMES.NOTIFICATIONS }),
+    );
     this.worker.on('failed', (job, error) => {
       failures.inc({ queue: QUEUE_NAMES.NOTIFICATIONS });
       logger.error(
@@ -208,6 +216,7 @@ export class NotificationsModule {
     counter: EmailCounter,
     notificationCounter: NotificationCounter,
     failures: ReturnType<typeof createJobFailureCounter>,
+    completions: ReturnType<typeof createJobCompletionCounter>,
   ): DynamicModule {
     return {
       module: NotificationsModule,
@@ -220,6 +229,7 @@ export class NotificationsModule {
             counter,
             notificationCounter,
             failures,
+            completions,
           ),
         },
       ],

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createCheckMetrics,
   createJobFailureCounter,
+  createJobCompletionCounter,
   createLogger,
   createMetrics,
   QUEUE_PREFIX,
@@ -76,6 +77,7 @@ describe('worker diagnostics', () => {
       createLogger('info', { write: (line) => logs.push(line) }),
       createCheckMetrics(registry),
       createJobFailureCounter(registry),
+      createJobCompletionCounter(registry),
     );
   });
 
@@ -101,6 +103,13 @@ describe('worker diagnostics', () => {
     );
     expect(await registry.metrics()).toContain(
       'veylance_job_failures_total{queue="checks"} 1',
+    );
+  });
+
+  it('counts completed jobs', async () => {
+    mocks.workers[0]!.emit('completed');
+    expect(await registry.metrics()).toContain(
+      'veylance_job_completions_total{queue="checks"} 1',
     );
   });
 

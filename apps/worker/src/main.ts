@@ -6,6 +6,7 @@ import {
   createCheckMetrics,
   createNotificationCounter,
   createJobFailureCounter,
+  createJobCompletionCounter,
   createSslCounter,
   createMetrics,
   createLogger,
@@ -27,6 +28,7 @@ async function bootstrap(): Promise<void> {
   const logger = createLogger(env.LOG_LEVEL);
   const metrics = createMetrics('worker');
   const jobFailures = createJobFailureCounter(metrics);
+  const jobCompletions = createJobCompletionCounter(metrics);
   @Module({
     imports: [
       OperationsModule.configure(env, logger, metrics),
@@ -35,15 +37,23 @@ async function bootstrap(): Promise<void> {
         logger,
         createCheckMetrics(metrics),
         jobFailures,
+        jobCompletions,
       ),
-      SslModule.configure(env, logger, createSslCounter(metrics), jobFailures),
-      IncidentsModule.configure(env, logger, jobFailures),
+      SslModule.configure(
+        env,
+        logger,
+        createSslCounter(metrics),
+        jobFailures,
+        jobCompletions,
+      ),
+      IncidentsModule.configure(env, logger, jobFailures, jobCompletions),
       NotificationsModule.configure(
         env,
         logger,
         createEmailCounter(metrics),
         createNotificationCounter(metrics),
         jobFailures,
+        jobCompletions,
       ),
     ],
   })

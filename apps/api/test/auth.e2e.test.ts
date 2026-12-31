@@ -41,6 +41,7 @@ import {
   createMetrics,
   createCheckMetrics,
   createJobFailureCounter,
+  createJobCompletionCounter,
   createQueueConnection,
   QUEUE_PREFIX,
 } from '@veylance/observability';
@@ -412,6 +413,7 @@ describe('Auth with PostgreSQL and Redis', () => {
           logger: ReturnType<typeof createLogger>,
           metrics: ReturnType<typeof createCheckMetrics>,
           failures: ReturnType<typeof createJobFailureCounter>,
+          completions: ReturnType<typeof createJobCompletionCounter>,
         ) => DynamicModule;
       };
     };
@@ -421,6 +423,7 @@ describe('Auth with PostgreSQL and Redis', () => {
           env: object,
           logger: ReturnType<typeof createLogger>,
           failures: ReturnType<typeof createJobFailureCounter>,
+          completions: ReturnType<typeof createJobCompletionCounter>,
         ) => DynamicModule;
       };
     };
@@ -447,6 +450,7 @@ describe('Auth with PostgreSQL and Redis', () => {
     const logger = createLogger('silent');
     const metrics = createMetrics('worker');
     const failures = createJobFailureCounter(metrics);
+    const completions = createJobCompletionCounter(metrics);
     @Module({
       imports: [
         ChecksModule.configure(
@@ -454,8 +458,9 @@ describe('Auth with PostgreSQL and Redis', () => {
           logger,
           createCheckMetrics(metrics),
           failures,
+          completions,
         ),
-        IncidentsModule.configure(workerEnv, logger, failures),
+        IncidentsModule.configure(workerEnv, logger, failures, completions),
       ],
     })
     class TestWorkerModule {}

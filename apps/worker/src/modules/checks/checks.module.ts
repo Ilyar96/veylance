@@ -14,6 +14,7 @@ import {
   createLogger,
   type createCheckMetrics,
   type createJobFailureCounter,
+  type createJobCompletionCounter,
   createQueueConnection,
   QUEUE_PREFIX,
 } from '@veylance/observability';
@@ -63,6 +64,7 @@ class ChecksProcessor implements OnModuleDestroy {
     logger: Logger,
     metrics: ReturnType<typeof createCheckMetrics>,
     failures: ReturnType<typeof createJobFailureCounter>,
+    completions: ReturnType<typeof createJobCompletionCounter>,
   ) {
     this.connection = createQueueConnection(env.REDIS_URL, true);
     this.producerConnection = createQueueConnection(env.REDIS_URL, false);
@@ -128,6 +130,9 @@ class ChecksProcessor implements OnModuleDestroy {
     this.worker.on('error', (error) =>
       logger.error({ error: error.message }, 'Checks worker error'),
     );
+    this.worker.on('completed', () =>
+      completions.inc({ queue: QUEUE_NAMES.CHECKS }),
+    );
     this.worker.on('failed', (job, error) => {
       failures.inc({ queue: QUEUE_NAMES.CHECKS });
       logger.error(
@@ -177,13 +182,20 @@ export class ChecksModule {
     logger: Logger,
     metrics: ReturnType<typeof createCheckMetrics>,
     failures: ReturnType<typeof createJobFailureCounter>,
+    completions: ReturnType<typeof createJobCompletionCounter>,
   ): DynamicModule {
     return {
       module: ChecksModule,
       providers: [
         {
           provide: ChecksProcessor,
-          useValue: new ChecksProcessor(env, logger, metrics, failures),
+          useValue: new ChecksProcessor(
+            env,
+            logger,
+            metrics,
+            failures,
+            completions,
+          ),
         },
       ],
     };

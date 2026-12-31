@@ -13,6 +13,7 @@ import { createPrismaClient } from '@veylance/db';
 import {
   createLogger,
   type createJobFailureCounter,
+  type createJobCompletionCounter,
   createQueueConnection,
   QUEUE_PREFIX,
 } from '@veylance/observability';
@@ -33,6 +34,7 @@ class IncidentsProcessor implements OnModuleDestroy {
     env: Env,
     logger: Logger,
     failures: ReturnType<typeof createJobFailureCounter>,
+    completions: ReturnType<typeof createJobCompletionCounter>,
   ) {
     this.connection = createQueueConnection(env.REDIS_URL, true);
     this.producerConnection = createQueueConnection(env.REDIS_URL, false);
@@ -78,6 +80,9 @@ class IncidentsProcessor implements OnModuleDestroy {
     this.eventsWorker.on('error', (error) =>
       logger.error({ error: error.message }, 'Events worker error'),
     );
+    this.eventsWorker.on('completed', () =>
+      completions.inc({ queue: QUEUE_NAMES.EVENTS }),
+    );
     this.eventsWorker.on('failed', (job, error) => {
       failures.inc({ queue: QUEUE_NAMES.EVENTS });
       logger.error(
@@ -109,13 +114,14 @@ export class IncidentsModule {
     env: Env,
     logger: Logger,
     failures: ReturnType<typeof createJobFailureCounter>,
+    completions: ReturnType<typeof createJobCompletionCounter>,
   ): DynamicModule {
     return {
       module: IncidentsModule,
       providers: [
         {
           provide: IncidentsProcessor,
-          useValue: new IncidentsProcessor(env, logger, failures),
+          useValue: new IncidentsProcessor(env, logger, failures, completions),
         },
       ],
     };
